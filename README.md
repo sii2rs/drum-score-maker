@@ -16,7 +16,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 ## 公開サイト
 
-GitHub Pages で公開したアプリは https://sii2rs.github.io/drum-score-maker/ から利用できます。`main` ブランチへの push 後、GitHub Actions が自動でデプロイします。
+GitHub Pages で公開中のアプリは https://sii2rs.github.io/drum-score-maker/ から利用できます。`main` ブランチへの push 後、GitHub Actions が自動でデプロイします。
 
 ## 操作
 
