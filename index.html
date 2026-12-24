@@ -19,13 +19,24 @@
         <input id="tempo" type="number" min="40" max="240" step="1" value="100">
         <button id="play" class="primary" type="button">▶ 再生</button>
         <button id="stop" type="button" disabled>■ 停止</button>
+        <button id="save-score" type="button">▼ 楽譜を保存</button>
+        <button id="load-score" type="button">□ 楽譜を読み込む</button>
+        <input id="score-file" type="file" accept=".json,application/json" hidden>
       </div>
     </header>
 
-    <section class="panel instructions">
-      <h2>楽譜をつくる</h2>
-      <p>① 五線譜の位置を選択 → ② 音価を選択 → ③ 楽器を押して音を追加。もう一度押すと削除できます。同じ位置に複数の楽器を重ねられます。</p>
-      <p class="hint">1小節は4拍子。位置は16分音符単位です。長い音符の途中には別の音符を置けません。</p>
+    <section class="panel library" aria-labelledby="library-heading">
+      <div class="library-title">
+        <h2 id="library-heading">アプリ内の楽譜</h2>
+      </div>
+      <div class="library-controls">
+        <input id="library-name" type="text" maxlength="40" placeholder="楽譜の名前">
+        <button id="save-library" type="button">この楽譜を保存</button>
+        <select id="library-list" aria-label="保存済みの楽譜"></select>
+        <button id="open-library" type="button">表示</button>
+        <button id="new-library" type="button">＋ 新規</button>
+        <button id="delete-library" type="button">削除</button>
+      </div>
     </section>
 
     <section class="panel editor" aria-labelledby="editor-heading">
@@ -40,7 +51,7 @@
         </div>
       </div>
       <div id="score" aria-label="ドラム譜"></div>
-      <div class="legend"><span>× ハイハット</span><span>● スネア</span><span>● バスドラム</span></div>
+      <div class="legend"><span>× ハイハット</span><span>〇 × オープンハイハット</span><span>● スネア</span><span>○ ゴーストスネア</span><span><b class="high-tom">●</b> ハイタム</span><span><b class="mid-tom">●</b> ロータム</span><span><b class="floor-tom">●</b> フロアタム</span><span>● バスドラム</span></div>
     </section>
 
     <section class="panel controls" aria-labelledby="input-heading">
@@ -53,17 +64,23 @@
         <fieldset>
           <legend>音価</legend>
           <div class="options" id="durations">
-            <button type="button" data-duration="4">4分音符</button>
-            <button type="button" data-duration="2">8分音符</button>
-            <button type="button" data-duration="1">16分音符</button>
+            <button type="button" data-duration="8">1: 4分音符</button>
+            <button type="button" data-duration="4">2: 8分音符</button>
+            <button type="button" data-duration="2">3: 16分音符</button>
+            <button type="button" data-duration="1">4: 32分音符</button>
           </div>
         </fieldset>
         <fieldset>
           <legend>楽器 <span>（複数選択可）</span></legend>
           <div class="options" id="instruments">
-            <button type="button" data-instrument="hihat">ハイハット</button>
-            <button type="button" data-instrument="snare">スネア</button>
-            <button type="button" data-instrument="kick">バスドラム</button>
+            <button type="button" data-instrument="hihat">A: ハイハット</button>
+            <button type="button" data-instrument="open-hihat">Q: オープンハイハット</button>
+            <button type="button" data-instrument="snare">D: スネア</button>
+            <button type="button" data-instrument="ghost-snare">E: ゴーストスネア（弱）</button>
+            <button type="button" data-instrument="kick">Z: バスドラム</button>
+            <button type="button" data-instrument="high-tom">R: ハイタム</button>
+            <button type="button" data-instrument="mid-tom">T: ロータム</button>
+            <button type="button" data-instrument="floor-tom">F: フロアタム</button>
           </div>
         </fieldset>
       </div>
