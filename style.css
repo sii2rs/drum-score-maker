@@ -47,6 +47,7 @@ button.primary:hover:not(:disabled) { color: white; background: #5750d1; }
 .drag-handle:active { cursor: grabbing; }
 .drag-handle:disabled { cursor: not-allowed; }
 .measure-play { position: absolute; z-index: 2; top: 2px; left: 2px; width: 24px; height: 24px; padding: 0; border-radius: 6px; color: #6861e8; font-size: 11px; line-height: 22px; }
+.measure-copy { position: absolute; z-index: 2; top: 2px; right: 2px; height: 24px; padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 22px; }
 .measure svg { display: block; width: 100%; height: 130px; }
 .slot { cursor: pointer; }
 .slot:hover rect { fill: #eeedff; }

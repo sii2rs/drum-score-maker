@@ -11,7 +11,7 @@ function setup(initialScore = { version: 2, tempo: 100, bars: [[], [], []], layo
   const elements = new Map();
   const slots = new Map();
   const documentEvents = element();
-  const storage = new Map([["drum-score-v1", JSON.stringify(initialScore)]]);
+  const storage = new Map([["drum-score-v1", JSON.stringify(initialScore)], ...Object.entries(options.storage ?? {})]);
   const measures = Array.from({ length: 3 }, () => ({
     bounds: { top: 100, bottom: 230, left: 0, right: 400, height: 130, width: 400 },
     scrolls: 0,
@@ -259,6 +259,156 @@ test("小節の追加・削除ボタンは譜面の下にある", async () => {
   assert.ok(score !== -1);
   assert.ok(editor.indexOf('id="add-bar"') > score);
   assert.ok(editor.indexOf('id="remove-bar"') > score);
+});
+
+test("小節のコピーを直後に挿入し、元の選択と音符の独立性を保つ", async () => {
+  const original = [
+    { step: 0, duration: 4, instruments: ["kick", "hihat"] },
+    { step: 4, duration: 4, instruments: ["snare"] },
+  ];
+  const app = setup({
+    version: 2, tempo: 100,
+    bars: [original, [], [{ step: 4, duration: 4, instruments: ["crash"] }]], layout: [1, 2],
+  });
+  const score = app.document.querySelector("#score");
+  const selectedSlot = app.getSlot(2, 4);
+  await score.fire("click", {
+    target: { closest: selector => selector === ".slot" ? selectedSlot : null },
+  });
+  assert.match(score.innerHTML, /class="measure-copy" data-bar="0"[^>]*>コピー<\/button>/);
+  await score.fire("click", {
+    target: { closest: selector => selector === ".measure-copy" ? { dataset: { bar: "0" } } : null },
+  });
+  let saved = JSON.parse(app.storage.get("drum-score-v1"));
+  assert.deepEqual(saved.bars, [original, original, [], [{ step: 4, duration: 4, instruments: ["crash"] }]]);
+  assert.deepEqual(saved.layout, [1, 2]);
+  assert.match(app.document.querySelector("#selection").textContent, /^4小節目/);
+  assert.equal(scoreHelpers.validateScore(saved), true);
+
+  const firstSlot = app.getSlot(0, 0);
+  await score.fire("click", { target: { closest: selector => selector === ".slot" ? firstSlot : null } });
+  await app.document.fire("keydown", {
+    key: "a", target: { closest: () => null }, preventDefault() {},
+  });
+  saved = JSON.parse(app.storage.get("drum-score-v1"));
+  assert.deepEqual(saved.bars[0][0].instruments, ["kick"]);
+  assert.deepEqual(saved.bars[1], original);
+  assert.equal(setup(saved).document.querySelector("#bar-count").textContent, "（4小節）");
+});
+
+test("位置に応じて音価を再計算し、Cで音符と休符を切り替えて保存できる", async () => {
+  const app = setup();
+  const score = app.document.querySelector("#score");
+  const select = step => score.fire("click", {
+    target: { closest: selector => selector === ".slot" ? app.getSlot(0, step) : null },
+  });
+  const press = key => app.document.fire("keydown", {
+    key, target: { closest: () => null }, preventDefault() {},
+  });
+  const savedBar = () => JSON.parse(app.storage.get("drum-score-v1")).bars[0];
+  await press("a");
+  assert.deepEqual(savedBar(), [{ step: 0, duration: 8, instruments: ["hihat"] }]);
+  await select(4);
+  await press("C");
+  assert.deepEqual(savedBar(), [
+    { step: 0, duration: 4, instruments: ["hihat"] },
+    { step: 4, duration: 4, instruments: [], rest: true },
+  ]);
+  await select(6);
+  await press("z");
+  assert.deepEqual(savedBar().map(note => [note.step, note.duration]), [[0, 4], [4, 2], [6, 2]]);
+  await select(1);
+  await press("d");
+  assert.deepEqual(savedBar().map(note => [note.step, note.duration]), [[0, 1], [1, 1], [4, 2], [6, 2]]);
+  await select(6);
+  await press("c");
+  assert.equal(savedBar()[3].rest, true);
+  assert.deepEqual(savedBar()[3].instruments, []);
+  await press("w");
+  assert.deepEqual(savedBar()[3].instruments, ["crash"]);
+  assert.equal(savedBar()[3].rest, undefined);
+  await select(4);
+  await press("c");
+  assert.deepEqual(savedBar().map(note => [note.step, note.duration]), [[0, 1], [1, 1], [6, 2]]);
+  const reloaded = setup(JSON.parse(app.storage.get("drum-score-v1")));
+  assert.doesNotMatch(reloaded.document.querySelector("#score").innerHTML, /NaN|Infinity/);
+});
+
+test("保存済み楽譜は読み込み時に音価を再計算する", async () => {
+  const app = setup({ version: 2, tempo: 100, layout: [], bars: [[
+    { step: 0, duration: 2, instruments: ["hihat"] },
+    { step: 4, duration: 1, instruments: ["snare"] },
+  ]] });
+  await app.document.querySelector("#add-bar").fire("click");
+  const saved = JSON.parse(app.storage.get("drum-score-v1"));
+  assert.deepEqual(saved.bars[0].map(note => note.duration), [4, 4]);
+});
+
+test("休符ボタンで休符を入力し、コピーとファイル読み込みでも保持する", async () => {
+  const app = setup();
+  await app.document.querySelector("#instruments").fire("click", {
+    target: { closest: selector => selector === "button" ? { dataset: { rest: "true" } } : null },
+  });
+  let saved = JSON.parse(app.storage.get("drum-score-v1"));
+  assert.deepEqual(saved.bars[0], [{ step: 0, duration: 8, instruments: [], rest: true }]);
+  await app.document.querySelector("#score").fire("click", {
+    target: { closest: selector => selector === ".measure-copy" ? { dataset: { bar: "0" } } : null },
+  });
+  saved = JSON.parse(app.storage.get("drum-score-v1"));
+  assert.deepEqual(saved.bars[1], saved.bars[0]);
+  saved.bars.push(...Array.from({ length: 10 }, () => []));
+  await app.document.querySelector("#score-file").fire("change", {
+    target: { files: [{ name: "score.json", text: async () => JSON.stringify(saved) }], value: "score.json" },
+  });
+  assert.equal(app.document.querySelector("#bar-count").textContent, "（14小節）");
+  assert.deepEqual(JSON.parse(app.storage.get("drum-score-v1")).bars[0], saved.bars[0]);
+});
+
+test("8小節を超えるアプリ内楽譜も読み込み、コピーして保存できる", async () => {
+  const libraryScore = { version: 2, tempo: 100, bars: Array.from({ length: 12 }, () => []), layout: [] };
+  const app = setup(undefined, { storage: {
+    "drum-score-library-v1": JSON.stringify([{ id: "saved", name: "test", score: libraryScore }]),
+    "drum-score-active-v1": "saved",
+  } });
+  assert.equal(app.document.querySelector("#bar-count").textContent, "（12小節）");
+  await app.document.querySelector("#score").fire("click", {
+    target: { closest: selector => selector === ".measure-copy" ? { dataset: { bar: "0" } } : null },
+  });
+  const library = JSON.parse(app.storage.get("drum-score-library-v1"));
+  assert.equal(library[0].score.bars.length, 13);
+});
+
+test("休符を含む楽譜を再生しても休符から音は生成されない", async () => {
+  const app = setup({ version: 2, tempo: 100, layout: [], bars: [[
+    { step: 0, duration: 4, instruments: ["crash"] },
+    { step: 4, duration: 4, instruments: [], rest: true },
+  ]] });
+  await app.document.querySelector("#play").fire("click");
+  assert.equal(app.context.sources.length, 1);
+  assert.doesNotMatch(app.document.querySelector("#score").innerHTML, /NaN|Infinity/);
+});
+
+test("コピーは再生中は無効で、8小節を超えて空の末尾小節もコピーできる", async () => {
+  const app = setup({ version: 2, tempo: 100, bars: Array.from({ length: 7 }, () => []), layout: [] });
+  const score = app.document.querySelector("#score");
+  const copyLast = () => score.fire("click", {
+    target: { closest: selector => selector === ".measure-copy" ? { dataset: { bar: "6" } } : null },
+  });
+  await app.document.querySelector("#play").fire("click");
+  assert.match(score.innerHTML, /class="measure-copy" data-bar="6"[^>]*disabled[^>]*>/);
+  await copyLast();
+  assert.equal(JSON.parse(app.storage.get("drum-score-v1")).bars.length, 7);
+  await app.document.querySelector("#play").fire("click");
+  await copyLast();
+  assert.equal(JSON.parse(app.storage.get("drum-score-v1")).bars.length, 8);
+  assert.doesNotMatch(score.innerHTML, /class="measure-copy" data-bar="6"[^>]*disabled[^>]*>/);
+  await copyLast();
+  assert.equal(JSON.parse(app.storage.get("drum-score-v1")).bars.length, 9);
+  await app.document.querySelector("#add-bar").fire("click");
+  const saved = JSON.parse(app.storage.get("drum-score-v1"));
+  assert.equal(saved.bars.length, 10);
+  assert.equal(scoreHelpers.validateScore(saved), true);
+  assert.equal(setup(saved).document.querySelector("#bar-count").textContent, "（10小節）");
 });
 
 test("WとEでクラッシュとゴーストスネアを入力し、保存・再読み込みできる", async () => {

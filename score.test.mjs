@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canFit, ownerAt, restsFor, beamGroups, validateScore, normalizeLegacyScore } from "./score.js";
+import { canFit, ownerAt, restsFor, beamGroups, recalculateDurations, validateScore, normalizeLegacyScore } from "./score.js";
 
 test("長い音符の途中を選ぶとその音符を指し、重なりは許可しない", () => {
   const bar = [{ step: 0, duration: 4, instruments: ["kick", "hihat"] },
@@ -17,6 +17,28 @@ test("空き部分は拍の区切りに収まる休符になる", () => {
     { step: 0, duration: 4 }, { step: 6, duration: 2 },
     { step: 8, duration: 8 }, { step: 16, duration: 8 }, { step: 24, duration: 8 },
   ]);
+});
+
+test("音価は次の音符・休符と拍の境界から決まり、端数は休符になる", () => {
+  const bar = recalculateDurations([
+    { step: 10, duration: 1, instruments: ["kick"] },
+    { step: 0, duration: 1, instruments: ["hihat"] },
+    { step: 3, duration: 1, instruments: [], rest: true },
+    { step: 4, duration: 1, instruments: ["snare"] },
+    { step: 8, duration: 1, instruments: ["hihat"] },
+    { step: 11, duration: 1, instruments: ["snare"] },
+  ]);
+  assert.deepEqual(bar.map(note => [note.step, note.duration]), [
+    [0, 2], [3, 1], [4, 4], [8, 2], [10, 1], [11, 1],
+  ]);
+  assert.deepEqual(restsFor(bar), [
+    { step: 2, duration: 1 }, { step: 3, duration: 1 },
+    { step: 12, duration: 4 }, { step: 16, duration: 8 }, { step: 24, duration: 8 },
+  ]);
+  assert.equal(validateScore({ tempo: 100, version: 2, bars: [bar] }), true);
+  assert.equal(beamGroups(bar).flat().some(note => note.rest), false);
+  assert.equal(validateScore({ tempo: 100, bars: [[{ step: 0, duration: 1, instruments: ["kick"], rest: true }]] }), false);
+  assert.equal(validateScore({ tempo: 100, bars: [[{ step: 0, duration: 1, instruments: [] }]] }), false);
 });
 
 test("連桁は拍内の音符を休符越しにもまとめ、拍境界では分かれる", () => {

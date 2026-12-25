@@ -1,4 +1,4 @@
-import { STEPS, ownerAt, canFit, restsFor, beamGroups, validateScore, normalizeLegacyScore } from "./score.js";
+import { STEPS, restsFor, beamGroups, recalculateDurations, validateScore, normalizeLegacyScore } from "./score.js";
 
 const $ = selector => document.querySelector(selector);
 const STORAGE_KEY = "drum-score-v1";
@@ -24,7 +24,6 @@ let score = { tempo: 100, bars: [[]], version: 2, layout: [] };
 let selected = { bar: 0, step: 0 };
 let libraryEntries = [];
 let activeLibraryId = null;
-let duration = 2;
 let playing = false;
 let playToken = 0;
 let audio;
@@ -39,6 +38,12 @@ function canonicalInstrument(name) {
 
 function message(text) {
   $("#status").textContent = text;
+}
+
+function prepareScore(value) {
+  const normalized = normalizeLegacyScore(value);
+  if (!validateScore(normalized)) return null;
+  return { ...normalized, bars: normalized.bars.map(recalculateDurations) };
 }
 
 function save() {
@@ -62,8 +67,8 @@ try {
   const saved = localStorage.getItem(STORAGE_KEY);
   if (saved !== null) {
     const parsed = JSON.parse(saved);
-    const normalized = normalizeLegacyScore(parsed);
-    if (validateScore(normalized)) score = normalized;
+    const normalized = prepareScore(parsed);
+    if (normalized) score = normalized;
     else message("保存された楽譜を読み込めませんでした。新しい楽譜を表示します。");
   }
 } catch {
@@ -80,7 +85,7 @@ try {
   activeLibraryId = localStorage.getItem(ACTIVE_KEY);
   const active = libraryEntries.find(entry => entry.id === activeLibraryId);
   if (active) {
-    score = normalizeLegacyScore(active.score);
+    score = prepareScore(active.score);
     $("#library-name").value = active.name;
   } else {
     activeLibraryId = null;
@@ -105,9 +110,7 @@ function renderLibrary() {
 }
 
 function noteAtSelection() {
-  const bar = score.bars[selected.bar];
-  const owner = ownerAt(bar, selected.step);
-  return owner === -1 ? undefined : bar[owner];
+  return score.bars[selected.bar].find(note => note.step === selected.step);
 }
 
 function render() {
@@ -116,17 +119,14 @@ function render() {
   const beat = Math.floor(selected.step / 8) + 1;
   const slotInBeat = selected.step % 8 + 1;
   $("#selection").textContent = `${selected.bar + 1}小節目・${beat}拍目の32分位置${slotInBeat}`;
-  $("#add-bar").disabled = playing || score.bars.length >= 8;
+  $("#add-bar").disabled = playing;
   $("#remove-bar").disabled = playing || score.bars.length <= 1;
   $("#tempo").disabled = playing;
   $("#play").textContent = playing ? "■ 停止" : "▶ 再生";
   const note = noteAtSelection();
-  for (const button of $("#durations").children) {
-    button.setAttribute("aria-pressed", String(Number(button.dataset.duration) === (note?.duration ?? duration)));
-    button.disabled = playing;
-  }
   for (const button of $("#instruments").children) {
-    button.setAttribute("aria-pressed", String(note?.instruments.includes(button.dataset.instrument) ?? false));
+    const pressed = button.dataset.rest ? Boolean(note?.rest) : (note?.instruments.includes(button.dataset.instrument) ?? false);
+    button.setAttribute("aria-pressed", String(pressed));
     button.disabled = playing;
   }
   const restorePlayFocus = document.activeElement?.classList.contains("measure-play");
@@ -165,7 +165,7 @@ function drawBar(bar, barIndex, singleColumn = false) {
   const playButton = selected.bar === barIndex
     ? `<button type="button" class="measure-play" aria-label="${playLabel}" title="${playLabel}">${playing ? "■" : "▶"}</button>`
     : "";
-  let svg = `<div class="measure" data-bar="${barIndex}"><button type="button" class="drag-handle" data-bar="${barIndex}" draggable="${!playing}" aria-label="${barIndex + 1}小節目を移動" title="ドラッグして小節を移動" ${playing ? "disabled" : ""}>⋮⋮</button>${playButton}<svg viewBox="0 0 ${viewWidth} 130" preserveAspectRatio="none" role="group" aria-label="${barIndex + 1}小節目">`;
+  let svg = `<div class="measure" data-bar="${barIndex}"><button type="button" class="drag-handle" data-bar="${barIndex}" draggable="${!playing}" aria-label="${barIndex + 1}小節目を移動" title="ドラッグして小節を移動" ${playing ? "disabled" : ""}>⋮⋮</button>${playButton}<button type="button" class="measure-copy" data-bar="${barIndex}" aria-label="${barIndex + 1}小節目を直後にコピー" title="小節を直後にコピー" ${playing ? "disabled" : ""}>コピー</button><svg viewBox="0 0 ${viewWidth} 130" preserveAspectRatio="none" role="group" aria-label="${barIndex + 1}小節目">`;
   for (let beat = 0; beat < 4; beat++) {
     if (beat % 2 === 1) {
       svg += `<rect x="${x(beat * 8)}" y="44" width="144" height="40" fill="#f7f8fc" pointer-events="none"/>`;
@@ -203,6 +203,7 @@ function drawBar(bar, barIndex, singleColumn = false) {
     }
   }
   for (const note of bar) {
+    if (note.rest) continue;
     const px = x(note.step) + (note.step > 0 && note.step % 8 === 0 ? 4 : 0);
     const ys = note.instruments.map(name => positions[canonicalInstrument(name)]);
     for (const name of note.instruments) {
@@ -280,46 +281,57 @@ function selectSlot(target) {
   $(`.slot[data-bar="${bar}"][data-step="${step}"]`)?.focus();
 }
 
-function setSelectedDuration(next) {
-  if (playing) return;
-  const bar = score.bars[selected.bar];
-  const index = ownerAt(bar, selected.step);
-  const noteStep = index === -1 ? selected.step : bar[index].step;
-  if (noteStep % next !== 0 || !canFit(bar, noteStep, next, index)) {
-    message("その音価はこの位置に置けません。拍の区切りや他の音符を確認してください。");
-    return;
-  }
-  duration = next;
-  message("");
-  if (index !== -1) {
-    bar[index].duration = next;
-    save();
-  }
-  render();
-}
-
 function toggleSelectedInstrument(name) {
   if (playing) return;
   const bar = score.bars[selected.bar];
   let note = noteAtSelection();
+  if (note?.rest) {
+    bar.splice(bar.indexOf(note), 1);
+    note = undefined;
+  }
   if (!note) {
-    if (selected.step % duration !== 0 || !canFit(bar, selected.step, duration)) {
-      message("選択した音価をこの位置に置けません。音価または位置を変更してください。");
-      return;
-    }
-    note = { step: selected.step, duration, instruments: [] };
+    note = { step: selected.step, duration: 1, instruments: [] };
     bar.push(note);
   }
   const index = note.instruments.indexOf(name);
   if (index === -1) note.instruments.push(name);
   else note.instruments.splice(index, 1);
   if (!note.instruments.length) bar.splice(bar.indexOf(note), 1);
+  score.bars[selected.bar] = recalculateDurations(bar);
+  message("");
+  save();
+  render();
+}
+
+function toggleRest() {
+  if (playing) return;
+  const bar = score.bars[selected.bar];
+  const note = noteAtSelection();
+  if (note) bar.splice(bar.indexOf(note), 1);
+  if (!note?.rest) bar.push({ step: selected.step, duration: 1, instruments: [], rest: true });
+  score.bars[selected.bar] = recalculateDurations(bar);
   message("");
   save();
   render();
 }
 
 $("#score").addEventListener("click", event => {
+  const copyButton = event.target.closest(".measure-copy");
+  if (copyButton) {
+    if (playing) return;
+    const barIndex = Number(copyButton.dataset.bar);
+    const wasFocused = document.activeElement === copyButton;
+    const copy = score.bars[barIndex].map(note => ({ ...note, instruments: [...note.instruments] }));
+    score.bars.splice(barIndex + 1, 0, copy);
+    if (selected.bar > barIndex) selected = { ...selected, bar: selected.bar + 1 };
+    message("");
+    save();
+    render();
+    if (wasFocused) {
+      $(`.measure-copy[data-bar="${barIndex}"]`)?.focus({ preventScroll: true });
+    }
+    return;
+  }
   const playButton = event.target.closest(".measure-play");
   if (playButton) {
     return togglePlayback();
@@ -396,20 +408,15 @@ $("#score").addEventListener("click", event => {
   render();
 });
 
-$("#durations").addEventListener("click", event => {
-  const button = event.target.closest("button");
-  if (!button) return;
-  setSelectedDuration(Number(button.dataset.duration));
-});
-
 $("#instruments").addEventListener("click", event => {
   const button = event.target.closest("button");
   if (!button) return;
-  toggleSelectedInstrument(button.dataset.instrument);
+  if (button.dataset.rest) toggleRest();
+  else toggleSelectedInstrument(button.dataset.instrument);
 });
 
 $("#add-bar").addEventListener("click", () => {
-  if (score.bars.length >= 8) return;
+  if (playing) return;
   score.bars.push([]);
   selected = { bar: score.bars.length - 1, step: 0 };
   message("");
@@ -418,7 +425,7 @@ $("#add-bar").addEventListener("click", () => {
 });
 $("#remove-bar").addEventListener("click", () => {
   if (score.bars.length <= 1) return;
-  if (score.bars.at(-1).length && !confirm("最後の小節の音符も削除しますか？")) return;
+  if (score.bars.at(-1).length && !confirm("最後の小節の音符や休符も削除しますか？")) return;
   score.bars.pop();
   if (selected.bar >= score.bars.length) selected = { bar: score.bars.length - 1, step: 0 };
   message("");
@@ -464,8 +471,8 @@ $("#score-file").addEventListener("change", async event => {
   if (!file) return;
   try {
     const parsed = JSON.parse(await file.text());
-    const normalized = normalizeLegacyScore(parsed);
-    if (!validateScore(normalized)) throw new Error("Invalid score");
+    const normalized = prepareScore(parsed);
+    if (!normalized) throw new Error("Invalid score");
     score = normalized;
     selected = { bar: 0, step: 0 };
     save();
@@ -516,7 +523,7 @@ $("#open-library").addEventListener("click", () => {
   const entry = libraryEntries.find(item => item.id === id);
   if (!entry) return;
   activeLibraryId = id;
-  score = normalizeLegacyScore(entry.score);
+  score = prepareScore(entry.score);
   selected = { bar: 0, step: 0 };
   $("#library-name").value = entry.name;
   persistLibrary();
@@ -562,10 +569,9 @@ document.addEventListener("keydown", event => {
   if (playing || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.target.closest("input, textarea, select")) return;
 
-  const durationKeys = { "1": 8, "2": 4, "3": 2, "4": 1 };
-  if (durationKeys[event.key]) {
+  if (event.key.toLowerCase() === "c") {
     event.preventDefault();
-    setSelectedDuration(durationKeys[event.key]);
+    toggleRest();
     return;
   }
 
