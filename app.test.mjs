@@ -261,6 +261,39 @@ test("小節の追加・削除ボタンは譜面の下にある", async () => {
   assert.ok(editor.indexOf('id="remove-bar"') > score);
 });
 
+test("拍の区切り線は前後の32分音符から離れ、背景の境界と揃う", async t => {
+  for (const [label, count] of [["1小節表示", 1], ["2小節表示", 2]]) {
+    await t.test(label, () => {
+      const bar = [7, 8, 15, 16, 23, 24].map(step => ({
+        step, duration: 1, instruments: ["high-tom"],
+      }));
+      const app = setup({
+        version: 2, tempo: 100, layout: [],
+        bars: count === 1 ? [bar] : [bar, []],
+      });
+      const html = app.document.querySelector("#score").innerHTML
+        .split('<div class="measure" data-bar="0">')[1].split("</svg>")[0];
+      const lines = [...html.matchAll(/<path d="M([\d.]+) 44V84" stroke="#aeb6c5"/g)]
+        .map(match => Number(match[1]));
+      const heads = [...html.matchAll(/<ellipse cx="([\d.]+)" cy="49" rx="7"/g)]
+        .map(match => Number(match[1]));
+      const shades = [...html.matchAll(/<rect x="([\d.]+)" y="44" width="([\d.]+)" height="40" fill="#f7f8fc"/g)]
+        .map(match => ({ start: Number(match[1]), width: Number(match[2]) }));
+      assert.equal(lines.length, 3);
+      assert.equal(heads.length, 6);
+      for (let beat = 0; beat < 3; beat++) {
+        assert.ok(lines[beat] - heads[beat * 2] - 7 >= 4);
+        assert.ok(heads[beat * 2 + 1] - 7 - lines[beat] >= 4);
+      }
+      assert.equal(shades.length, 2);
+      assert.equal(shades[0].start, lines[0]);
+      assert.equal(shades[0].start + shades[0].width, lines[1]);
+      assert.equal(shades[1].start, lines[2]);
+      assert.equal(shades[1].start + shades[1].width, count === 1 ? 965 : 685);
+    });
+  }
+});
+
 test("スペースキーで小節を追加し、入力欄・ボタン・再生中は誤作動しない", async () => {
   const app = setup();
   const score = app.document.querySelector("#score");

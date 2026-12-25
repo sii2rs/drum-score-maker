@@ -164,6 +164,8 @@ function drawBar(bar, barIndex, singleColumn = false) {
   const viewWidth = singleColumn ? 1000 : 685;
   const staffEnd = singleColumn ? 965 : 685;
   const x = step => 105 + step * (singleColumn ? 27 : 18);
+  const noteX = step => x(step) + (step > 0 && step % 8 === 0 ? 4 : 0);
+  const beatBoundary = beat => (noteX(beat * 8 - 1) + noteX(beat * 8)) / 2;
   const playLabel = playing ? "再生を停止" : `${barIndex + 1}小節目の選択位置から再生`;
   const playButton = selected.bar === barIndex
     ? `<button type="button" class="measure-play" aria-label="${playLabel}" title="${playLabel}">${playing ? "■" : "▶"}</button>`
@@ -171,7 +173,9 @@ function drawBar(bar, barIndex, singleColumn = false) {
   let svg = `<div class="measure" data-bar="${barIndex}"><button type="button" class="drag-handle" data-bar="${barIndex}" draggable="${!playing}" aria-label="${barIndex + 1}小節目を移動" title="ドラッグして小節を移動" ${playing ? "disabled" : ""}>⋮⋮</button>${playButton}<button type="button" class="measure-copy" data-bar="${barIndex}" aria-label="${barIndex + 1}小節目を最後にコピー" title="小節を最後にコピー" ${playing ? "disabled" : ""}>コピー</button><svg viewBox="0 0 ${viewWidth} 130" preserveAspectRatio="none" role="group" aria-label="${barIndex + 1}小節目">`;
   for (let beat = 0; beat < 4; beat++) {
     if (beat % 2 === 1) {
-      svg += `<rect x="${x(beat * 8)}" y="44" width="144" height="40" fill="#f7f8fc" pointer-events="none"/>`;
+      const start = beatBoundary(beat);
+      const end = beat === 3 ? staffEnd : beatBoundary(beat + 1);
+      svg += `<rect x="${start}" y="44" width="${end - start}" height="40" fill="#f7f8fc" pointer-events="none"/>`;
     }
   }
   for (let step = 0; step < STEPS; step++) {
@@ -182,7 +186,7 @@ function drawBar(bar, barIndex, singleColumn = false) {
   svg += `<g pointer-events="none" fill="none" stroke="#718097" stroke-width="1">`;
   for (let y = 44; y <= 84; y += 10) svg += `<path d="M75 ${y}H${staffEnd}"/>`;
   for (let beat = 1; beat < 4; beat++) {
-    const boundary = x(beat * 8);
+    const boundary = beatBoundary(beat);
     svg += `<path d="M${boundary} 44V84" stroke="#aeb6c5" stroke-width="1.5"/>`;
   }
   svg += `<path d="M75 44V84 M${staffEnd} 44V84" stroke-width="2"/></g>`;
@@ -208,7 +212,7 @@ function drawBar(bar, barIndex, singleColumn = false) {
   }
   for (const note of bar) {
     if (note.rest) continue;
-    const px = x(note.step) + (note.step > 0 && note.step % 8 === 0 ? 4 : 0);
+    const px = noteX(note.step);
     const ys = note.instruments.map(name => positions[canonicalInstrument(name)]);
     for (const name of note.instruments) {
       const instrument = canonicalInstrument(name);
@@ -240,8 +244,7 @@ function drawBar(bar, barIndex, singleColumn = false) {
     }
   }
   for (const group of beamGroupsForBar) {
-    const xs = group.map(note => x(note.step) +
-      (note.step > 0 && note.step % 8 === 0 ? 4 : 0) + 6);
+    const xs = group.map(note => noteX(note.step) + 6);
     const beamY = noteBeamInfo.get(group[0]).beamY;
     const drawBeam = (from, to, y) => {
       svg += `<path d="M${from} ${y}H${to}v4H${from}z" fill="#34425c"/>`;
