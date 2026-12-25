@@ -42,7 +42,9 @@ button.primary:hover:not(:disabled) { color: white; background: #5750d1; }
 .row-measures.two-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 0; }
 .row-measures.one-column { grid-template-columns: minmax(0, 1fr); }
 .measure { position: relative; min-width: 0; margin: 0; line-height: 0; }
-.measure.drag-over { outline: 3px solid #6861e8; outline-offset: -3px; }
+.measure.drag-over-before::after, .measure.drag-over-after::after { content: ""; position: absolute; z-index: 3; top: 0; bottom: 0; width: 4px; background: #6861e8; pointer-events: none; }
+.measure.drag-over-before::after { left: 0; }
+.measure.drag-over-after::after { right: 0; }
 .drag-handle { position: absolute; z-index: 2; top: 2px; left: 30px; width: 28px; height: 24px; padding: 0; border: 0; background: #f1f2f7; color: #8994a6; font-size: 13px; line-height: 24px; cursor: grab; }
 .drag-handle:active { cursor: grabbing; }
 .drag-handle:disabled { cursor: not-allowed; }

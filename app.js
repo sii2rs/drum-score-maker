@@ -22,6 +22,7 @@ const noteColors = {
 };
 let score = { tempo: 100, bars: [[]], version: 2, layout: [] };
 let selected = { bar: 0, step: 0 };
+let stepSize = 2;
 let libraryEntries = [];
 let activeLibraryId = null;
 let playing = false;
@@ -117,8 +118,10 @@ function render() {
   $("#tempo").value = score.tempo;
   $("#bar-count").textContent = `（${score.bars.length}小節）`;
   const beat = Math.floor(selected.step / 8) + 1;
-  const slotInBeat = selected.step % 8 + 1;
-  $("#selection").textContent = `${selected.bar + 1}小節目・${beat}拍目の32分位置${slotInBeat}`;
+  const slotInBeat = Math.floor((selected.step % 8) / stepSize) + 1;
+  $("#selection").textContent = `${selected.bar + 1}小節目・${beat}拍目の${32 / stepSize}分位置${slotInBeat}`;
+  $("#grid-32").setAttribute("aria-pressed", String(stepSize === 1));
+  $("#grid-32").disabled = playing;
   $("#add-bar").disabled = playing;
   $("#remove-bar").disabled = playing || score.bars.length <= 1;
   $("#tempo").disabled = playing;
@@ -165,7 +168,7 @@ function drawBar(bar, barIndex, singleColumn = false) {
   const playButton = selected.bar === barIndex
     ? `<button type="button" class="measure-play" aria-label="${playLabel}" title="${playLabel}">${playing ? "■" : "▶"}</button>`
     : "";
-  let svg = `<div class="measure" data-bar="${barIndex}"><button type="button" class="drag-handle" data-bar="${barIndex}" draggable="${!playing}" aria-label="${barIndex + 1}小節目を移動" title="ドラッグして小節を移動" ${playing ? "disabled" : ""}>⋮⋮</button>${playButton}<button type="button" class="measure-copy" data-bar="${barIndex}" aria-label="${barIndex + 1}小節目を直後にコピー" title="小節を直後にコピー" ${playing ? "disabled" : ""}>コピー</button><svg viewBox="0 0 ${viewWidth} 130" preserveAspectRatio="none" role="group" aria-label="${barIndex + 1}小節目">`;
+  let svg = `<div class="measure" data-bar="${barIndex}"><button type="button" class="drag-handle" data-bar="${barIndex}" draggable="${!playing}" aria-label="${barIndex + 1}小節目を移動" title="ドラッグして小節を移動" ${playing ? "disabled" : ""}>⋮⋮</button>${playButton}<button type="button" class="measure-copy" data-bar="${barIndex}" aria-label="${barIndex + 1}小節目を最後にコピー" title="小節を最後にコピー" ${playing ? "disabled" : ""}>コピー</button><svg viewBox="0 0 ${viewWidth} 130" preserveAspectRatio="none" role="group" aria-label="${barIndex + 1}小節目">`;
   for (let beat = 0; beat < 4; beat++) {
     if (beat % 2 === 1) {
       svg += `<rect x="${x(beat * 8)}" y="44" width="144" height="40" fill="#f7f8fc" pointer-events="none"/>`;
@@ -173,7 +176,8 @@ function drawBar(bar, barIndex, singleColumn = false) {
   }
   for (let step = 0; step < STEPS; step++) {
     const active = selected.bar === barIndex && selected.step === step ? " selected" : "";
-    svg += `<g class="slot${active}" data-bar="${barIndex}" data-step="${step}" role="button" tabindex="${playing ? -1 : 0}" aria-label="${barIndex + 1}小節目、${Math.floor(step / 8) + 1}拍目の32分位置${step % 8 + 1}"><rect x="${x(step) - 8}" y="10" width="16" height="100" rx="3" fill="transparent"/></g>`;
+    const hidden = step % stepSize !== 0;
+    svg += `<g class="slot${active}" data-bar="${barIndex}" data-step="${step}" role="button" tabindex="${playing || hidden ? -1 : 0}" aria-hidden="${hidden}" aria-label="${barIndex + 1}小節目、${Math.floor(step / 8) + 1}拍目の${32 / stepSize}分位置${Math.floor((step % 8) / stepSize) + 1}"><rect x="${x(step) - 8}" y="10" width="16" height="100" rx="3" fill="transparent"/></g>`;
   }
   svg += `<g pointer-events="none" fill="none" stroke="#718097" stroke-width="1">`;
   for (let y = 44; y <= 84; y += 10) svg += `<path d="M75 ${y}H${staffEnd}"/>`;
@@ -274,7 +278,7 @@ function drawBar(bar, barIndex, singleColumn = false) {
 function selectSlot(target) {
   if (playing) return;
   const bar = Number(target.dataset.bar);
-  let step = Number(target.dataset.step);
+  const step = Math.floor(Number(target.dataset.step) / stepSize) * stepSize;
   selected = { bar, step };
   message("");
   render();
@@ -322,8 +326,7 @@ $("#score").addEventListener("click", event => {
     const barIndex = Number(copyButton.dataset.bar);
     const wasFocused = document.activeElement === copyButton;
     const copy = score.bars[barIndex].map(note => ({ ...note, instruments: [...note.instruments] }));
-    score.bars.splice(barIndex + 1, 0, copy);
-    if (selected.bar > barIndex) selected = { ...selected, bar: selected.bar + 1 };
+    score.bars.push(copy);
     message("");
     save();
     render();
@@ -341,13 +344,24 @@ $("#score").addEventListener("click", event => {
 });
 $("#score").addEventListener("keydown", event => {
   const slot = event.target.closest(".slot");
-  if (slot && (event.key === "Enter" || event.key === " ")) {
+  if (slot && event.key === "Enter") {
     event.preventDefault();
     selectSlot(slot);
   }
 });
 
 let draggedBar = -1;
+let dropMeasure = null;
+
+function clearDropIndicator() {
+  dropMeasure?.classList.remove("drag-over-before", "drag-over-after");
+  dropMeasure = null;
+}
+
+function dropAfter(event, measure) {
+  const bounds = measure.getBoundingClientRect();
+  return event.clientX >= bounds.left + bounds.width / 2;
+}
 
 $("#score").addEventListener("dragstart", event => {
   const handle = event.target.closest(".drag-handle");
@@ -365,13 +379,14 @@ $("#score").addEventListener("dragover", event => {
   if (!measure || draggedBar === -1) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = "move";
-  document.querySelector(".measure.drag-over")?.classList.remove("drag-over");
-  measure.classList.add("drag-over");
+  clearDropIndicator();
+  dropMeasure = measure;
+  measure.classList.add(dropAfter(event, measure) ? "drag-over-after" : "drag-over-before");
 });
 
 $("#score").addEventListener("dragleave", event => {
   const measure = event.target.closest(".measure");
-  measure?.classList.remove("drag-over");
+  if (measure && measure === dropMeasure && !measure.contains(event.relatedTarget)) clearDropIndicator();
 });
 
 $("#score").addEventListener("drop", event => {
@@ -379,21 +394,23 @@ $("#score").addEventListener("drop", event => {
   if (!measure || draggedBar === -1) return;
   event.preventDefault();
   const targetBar = Number(measure.dataset.bar);
-  if (targetBar !== draggedBar) {
+  let insertionIndex = targetBar + (dropAfter(event, measure) ? 1 : 0);
+  if (draggedBar < insertionIndex) insertionIndex--;
+  if (insertionIndex !== draggedBar) {
     const selectedBar = score.bars[selected.bar];
     const [moved] = score.bars.splice(draggedBar, 1);
-    score.bars.splice(targetBar, 0, moved);
+    score.bars.splice(insertionIndex, 0, moved);
     selected = { ...selected, bar: score.bars.indexOf(selectedBar) };
     message("");
     save();
   }
-  document.querySelector(".measure.drag-over")?.classList.remove("drag-over");
+  clearDropIndicator();
   draggedBar = -1;
   render();
 });
 
 $("#score").addEventListener("dragend", () => {
-  document.querySelector(".measure.drag-over")?.classList.remove("drag-over");
+  clearDropIndicator();
   draggedBar = -1;
 });
 
@@ -415,14 +432,23 @@ $("#instruments").addEventListener("click", event => {
   else toggleSelectedInstrument(button.dataset.instrument);
 });
 
-$("#add-bar").addEventListener("click", () => {
+$("#grid-32").addEventListener("click", () => {
+  if (playing) return;
+  stepSize = stepSize === 2 ? 1 : 2;
+  selected = { ...selected, step: Math.floor(selected.step / stepSize) * stepSize };
+  message("");
+  render();
+});
+
+function addBar() {
   if (playing) return;
   score.bars.push([]);
   selected = { bar: score.bars.length - 1, step: 0 };
   message("");
   save();
   render();
-});
+}
+$("#add-bar").addEventListener("click", addBar);
 $("#remove-bar").addEventListener("click", () => {
   if (score.bars.length <= 1) return;
   if (score.bars.at(-1).length && !confirm("最後の小節の音符や休符も削除しますか？")) return;
@@ -569,6 +595,13 @@ document.addEventListener("keydown", event => {
   if (playing || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.target.closest("input, textarea, select")) return;
 
+  if (event.key === " ") {
+    if (event.target.closest('button, [contenteditable="true"]')) return;
+    event.preventDefault();
+    if (!event.repeat) addBar();
+    return;
+  }
+
   if (event.key.toLowerCase() === "c") {
     event.preventDefault();
     toggleRest();
@@ -597,11 +630,11 @@ document.addEventListener("keydown", event => {
   let step = selected.step;
   if (event.key === "ArrowLeft") {
     event.preventDefault();
-    if (step > 0) step--;
-    else if (bar > 0) { bar--; step = STEPS - 1; }
+    if (step > 0) step -= stepSize;
+    else if (bar > 0) { bar--; step = STEPS - stepSize; }
   } else if (event.key === "ArrowRight") {
     event.preventDefault();
-    if (step < STEPS - 1) step++;
+    if (step < STEPS - stepSize) step += stepSize;
     else if (bar < score.bars.length - 1) { bar++; step = 0; }
   } else if (event.key === "ArrowUp") {
     event.preventDefault();
