@@ -5,12 +5,12 @@ const STORAGE_KEY = "drum-score-v1";
 const LIBRARY_KEY = "drum-score-library-v1";
 const ACTIVE_KEY = "drum-score-active-v1";
 const names = {
-  hihat: "ハイハット", "open-hihat": "オープンハイハット",
+  hihat: "ハイハット", "open-hihat": "オープンハイハット", crash: "クラッシュシンバル",
   snare: "スネア", "ghost-snare": "ゴーストスネア", kick: "バスドラム",
   "high-tom": "ハイタム", "mid-tom": "ロータム", "floor-tom": "フロアタム",
 };
 const positions = {
-  hihat: 34, "open-hihat": 34,
+  hihat: 34, "open-hihat": 34, crash: 24,
   snare: 59, "ghost-snare": 59,
   "high-tom": 49, "mid-tom": 54, "floor-tom": 69,
   kick: 79,
@@ -119,8 +119,7 @@ function render() {
   $("#add-bar").disabled = playing || score.bars.length >= 8;
   $("#remove-bar").disabled = playing || score.bars.length <= 1;
   $("#tempo").disabled = playing;
-  $("#play").disabled = playing;
-  $("#stop").disabled = !playing;
+  $("#play").textContent = playing ? "■ 停止" : "▶ 再生";
   const note = noteAtSelection();
   for (const button of $("#durations").children) {
     button.setAttribute("aria-pressed", String(Number(button.dataset.duration) === (note?.duration ?? duration)));
@@ -130,7 +129,9 @@ function render() {
     button.setAttribute("aria-pressed", String(note?.instruments.includes(button.dataset.instrument) ?? false));
     button.disabled = playing;
   }
+  const restorePlayFocus = document.activeElement?.classList.contains("measure-play");
   $("#score").innerHTML = renderScoreRows();
+  if (restorePlayFocus) $(".measure-play")?.focus({ preventScroll: true });
 }
 
 function renderScoreRows() {
@@ -160,8 +161,9 @@ function drawBar(bar, barIndex, singleColumn = false) {
   const viewWidth = singleColumn ? 1000 : 685;
   const staffEnd = singleColumn ? 965 : 685;
   const x = step => 105 + step * (singleColumn ? 27 : 18);
+  const playLabel = playing ? "再生を停止" : `${barIndex + 1}小節目の選択位置から再生`;
   const playButton = selected.bar === barIndex
-    ? `<button type="button" class="measure-play" aria-label="${barIndex + 1}小節目の選択位置から再生" title="選択位置から再生" ${playing ? "disabled" : ""}>▶</button>`
+    ? `<button type="button" class="measure-play" aria-label="${playLabel}" title="${playLabel}">${playing ? "■" : "▶"}</button>`
     : "";
   let svg = `<div class="measure" data-bar="${barIndex}"><button type="button" class="drag-handle" data-bar="${barIndex}" draggable="${!playing}" aria-label="${barIndex + 1}小節目を移動" title="ドラッグして小節を移動" ${playing ? "disabled" : ""}>⋮⋮</button>${playButton}<svg viewBox="0 0 ${viewWidth} 130" preserveAspectRatio="none" role="group" aria-label="${barIndex + 1}小節目">`;
   for (let beat = 0; beat < 4; beat++) {
@@ -206,11 +208,13 @@ function drawBar(bar, barIndex, singleColumn = false) {
     for (const name of note.instruments) {
       const instrument = canonicalInstrument(name);
       const y = positions[instrument];
-      if (instrument === "hihat") {
+      if (instrument === "crash") {
+        svg += `<path d="M${px + 5} ${y - 5}l-10 5 10 5" fill="none" stroke="#34425c" stroke-width="2"/>`;
+      } else if (instrument === "hihat") {
         svg += `<path d="M${px - 5} ${y - 5}l10 10m0-10l-10 10" stroke="#34425c" stroke-width="2"/>`;
       } else if (instrument === "open-hihat") {
         svg += `<path d="M${px - 5} ${y - 5}l10 10m0-10l-10 10" stroke="#34425c" stroke-width="2"/>`;
-        svg += `<circle cx="${px}" cy="${y - 10}" r="5" fill="white" stroke="#34425c" stroke-width="1.5"/>`;
+        svg += `<circle cx="${px + (note.instruments.includes("crash") ? 12 : 0)}" cy="${y - 10}" r="5" fill="white" stroke="#34425c" stroke-width="1.5"/>`;
       } else if (instrument === "ghost-snare") {
         svg += `<ellipse cx="${px}" cy="${y}" rx="5" ry="3" fill="#718097" transform="rotate(-18 ${px} ${y})"/>`;
       } else if (instrument === "high-tom" || instrument === "mid-tom" || instrument === "floor-tom") {
@@ -219,7 +223,8 @@ function drawBar(bar, barIndex, singleColumn = false) {
         svg += `<ellipse cx="${px}" cy="${y}" rx="6" ry="4" transform="rotate(-18 ${px} ${y})"/>`;
       }
     }
-    const top = Math.min(...ys) - 28;
+    let top = Math.min(...ys) - 28;
+    if (note.instruments.includes("crash")) top = Math.max(8, top);
     const beamInfo = noteBeamInfo.get(note);
     const stemTop = beamInfo?.beamY ?? top;
     svg += `<path d="M${px + 6} ${Math.max(...ys)}V${stemTop}" stroke="#34425c" stroke-width="1.5"/>`;
@@ -317,8 +322,7 @@ function toggleSelectedInstrument(name) {
 $("#score").addEventListener("click", event => {
   const playButton = event.target.closest(".measure-play");
   if (playButton) {
-    $("#play").click();
-    return;
+    return togglePlayback();
   }
   const slot = event.target.closest(".slot");
   if (slot) selectSlot(slot);
@@ -569,6 +573,7 @@ document.addEventListener("keydown", event => {
     a: "hihat",
     q: "open-hihat",
     d: "snare",
+    w: "crash",
     e: "ghost-snare",
     z: "kick",
     r: "high-tom",
@@ -609,7 +614,7 @@ document.addEventListener("keydown", event => {
 });
 
 function makeNoise(context) {
-  const buffer = context.createBuffer(1, context.sampleRate * 0.6, context.sampleRate);
+  const buffer = context.createBuffer(1, context.sampleRate * 1.2, context.sampleRate);
   const samples = buffer.getChannelData(0);
   for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
   return buffer;
@@ -669,6 +674,16 @@ function playSound(name, time, noise) {
       length = 0.38;
       volume = 0.32;
       source.connect(highpass).connect(lowpass).connect(gain);
+    } else if (instrument === "crash") {
+      const highpass = audio.createBiquadFilter();
+      const lowpass = audio.createBiquadFilter();
+      highpass.type = "highpass";
+      highpass.frequency.value = 3500;
+      lowpass.type = "lowpass";
+      lowpass.frequency.value = 12000;
+      length = 1.2;
+      volume = 0.35;
+      source.connect(highpass).connect(lowpass).connect(gain);
     } else if (instrument === "ghost-snare") {
       const highpass = audio.createBiquadFilter();
       const bandpass = audio.createBiquadFilter();
@@ -723,8 +738,11 @@ function stopPlayback() {
   render();
 }
 
-$("#play").addEventListener("click", async () => {
-  if (playing) return;
+async function togglePlayback() {
+  if (playing) {
+    stopPlayback();
+    return;
+  }
   const tempoInput = $("#tempo");
   if (!tempoInput.value || !Number.isInteger(Number(tempoInput.value)) ||
       Number(tempoInput.value) < 40 || Number(tempoInput.value) > 240) {
@@ -758,22 +776,42 @@ $("#play").addEventListener("click", async () => {
     }
     timer = setInterval(() => {
       const elapsedStep = Math.floor((audio.currentTime - start) / stepSeconds);
+      if (elapsedStep < 0) return;
       const step = startStep + elapsedStep;
       if (step >= score.bars.length * STEPS) {
         stopPlayback();
         return;
       }
       document.querySelector(".slot.playing")?.classList.remove("playing");
-      if (step >= 0) $(`.slot[data-bar="${Math.floor(step / STEPS)}"][data-step="${step % STEPS}"]`)?.classList.add("playing");
+      const slot = $(`.slot[data-bar="${Math.floor(step / STEPS)}"][data-step="${step % STEPS}"]`);
+      if (slot) {
+        slot.classList.add("playing");
+        const measure = slot.closest(".measure");
+        const rect = measure.getBoundingClientRect();
+        const target = rect.height > window.innerHeight || rect.width > window.innerWidth ? slot : measure;
+        const bounds = target.getBoundingClientRect();
+        if (bounds.top < 0 || bounds.bottom > window.innerHeight ||
+            bounds.left < 0 || bounds.right > window.innerWidth) {
+          target.scrollIntoView({ behavior: "instant", block: "nearest", inline: "nearest" });
+        }
+        const nextRow = measure.closest(".score-row").nextElementSibling;
+        if (nextRow) {
+          const overflow = nextRow.getBoundingClientRect().bottom - window.innerHeight;
+          const available = target.getBoundingClientRect().top;
+          const distance = Math.min(overflow, available);
+          if (distance > 0) window.scrollBy({ top: distance, behavior: "instant" });
+        }
+      }
     }, 30);
     message("");
   } catch (error) {
+    if (token !== playToken) return;
     console.error("再生エラー:", error);
     stopPlayback();
     message("音声を再生できませんでした。ブラウザの音声設定を確認してください。");
   }
-});
-$("#stop").addEventListener("click", stopPlayback);
+}
+$("#play").addEventListener("click", togglePlayback);
 
 renderLibrary();
 render();
