@@ -65,6 +65,7 @@ test("32分音符と新しい楽器を保存できる", () => {
     { step: 8, duration: 1, instruments: ["ghost-snare"] },
     { step: 12, duration: 4, instruments: ["open-hihat"] },
     { step: 16, duration: 2, instruments: ["high-tom"] },
+    { step: 18, duration: 2, instruments: ["ride"] },
     { step: 20, duration: 2, instruments: ["mid-tom"] },
     { step: 24, duration: 4, instruments: ["floor-tom"] },
   ];

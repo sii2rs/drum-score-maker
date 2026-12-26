@@ -7,6 +7,22 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div id="playback-bar" class="playback-bar" role="region" aria-label="再生コントロール">
+    <progress id="playback-progress" max="100" value="0" aria-label="再生進捗"></progress>
+    <div class="playback-controls">
+      <div class="playback-tempo">
+        <label for="tempo">BPM</label>
+        <input id="tempo" type="number" min="40" max="240" step="1" value="100" aria-label="テンポ（BPM）">
+      </div>
+      <div class="playback-transport">
+        <button id="stop" type="button" aria-label="停止して先頭に戻る" title="停止して先頭に戻る">■</button>
+        <button id="play" class="primary" type="button">▶ 再生</button>
+      </div>
+      <div class="playback-loop">
+        <button id="loop" type="button" aria-pressed="false">↻ ループ</button>
+      </div>
+    </div>
+  </div>
   <main>
     <header>
       <div>
@@ -15,9 +31,6 @@
         <p>五線譜に音を置いて、そのまま再生。</p>
       </div>
       <div class="transport">
-        <label for="tempo">テンポ <span>BPM</span></label>
-        <input id="tempo" type="number" min="40" max="240" step="1" value="100">
-        <button id="play" class="primary" type="button">▶ 再生</button>
         <button id="save-score" type="button">▼ 楽譜を保存</button>
         <button id="load-score" type="button">□ 楽譜を読み込む</button>
         <input id="score-file" type="file" accept=".json,application/json" hidden>
@@ -50,7 +63,7 @@
         <button id="add-bar" type="button">＋ 小節を追加</button>
         <button id="remove-bar" type="button">− 最後の小節を削除</button>
       </div>
-      <div class="legend"><span>× ハイハット</span><span>〇 × オープンハイハット</span><span>&lt; クラッシュシンバル（ハイハットの上）</span><span>● スネア</span><span>○ ゴーストスネア</span><span><b class="high-tom">●</b> ハイタム</span><span><b class="mid-tom">●</b> ロータム</span><span><b class="floor-tom">●</b> フロアタム</span><span>● バスドラム</span></div>
+      <div class="legend"><span>× ハイハット</span><span>○ オープンハイハット</span><span>&lt; クラッシュシンバル（ハイハットの上）</span><span>◇ ライドシンバル</span><span>● スネア</span><span>○ ゴーストスネア</span><span><b class="high-tom">●</b> ハイタム</span><span><b class="mid-tom">●</b> ロータム</span><span><b class="floor-tom">●</b> フロアタム</span><span>● バスドラム</span></div>
     </section>
 
     <section class="panel controls" aria-labelledby="input-heading">
@@ -72,6 +85,7 @@
             <button type="button" data-instrument="hihat">A: ハイハット</button>
             <button type="button" data-instrument="open-hihat">Q: オープンハイハット</button>
             <button type="button" data-instrument="crash">W: クラッシュシンバル</button>
+            <button type="button" data-instrument="ride">V: ライドシンバル</button>
             <button type="button" data-instrument="snare">D: スネア</button>
             <button type="button" data-instrument="ghost-snare">E: ゴーストスネア（弱）</button>
             <button type="button" data-instrument="kick">Z: バスドラム</button>

@@ -6,11 +6,12 @@ const LIBRARY_KEY = "drum-score-library-v1";
 const ACTIVE_KEY = "drum-score-active-v1";
 const names = {
   hihat: "ハイハット", "open-hihat": "オープンハイハット", crash: "クラッシュシンバル",
+  ride: "ライドシンバル",
   snare: "スネア", "ghost-snare": "ゴーストスネア", kick: "バスドラム",
   "high-tom": "ハイタム", "mid-tom": "ロータム", "floor-tom": "フロアタム",
 };
 const positions = {
-  hihat: 34, "open-hihat": 34, crash: 24,
+  hihat: 39, "open-hihat": 39, crash: 24, ride: 39,
   snare: 59, "ghost-snare": 59,
   "high-tom": 49, "mid-tom": 54, "floor-tom": 69,
   kick: 79,
@@ -26,10 +27,15 @@ let stepSize = 2;
 let libraryEntries = [];
 let activeLibraryId = null;
 let playing = false;
+let looping = false;
+let pausedStep = null;
 let playToken = 0;
 let audio;
 let master;
 let timer;
+let playbackStart;
+let playbackStartStep;
+let playbackStepSeconds;
 
 function canonicalInstrument(name) {
   if (name === "open_hihat") return "open-hihat";
@@ -114,7 +120,13 @@ function noteAtSelection() {
   return score.bars[selected.bar].find(note => note.step === selected.step);
 }
 
-function render() {
+function updateProgress(step) {
+  const progress = $("#playback-progress");
+  progress.value = Math.max(0, Math.min(100, step / (score.bars.length * STEPS) * 100));
+}
+
+function render(preservePause = false) {
+  if (!playing && !preservePause) pausedStep = null;
   $("#tempo").value = score.tempo;
   $("#bar-count").textContent = `（${score.bars.length}小節）`;
   const beat = Math.floor(selected.step / 8) + 1;
@@ -125,7 +137,9 @@ function render() {
   $("#add-bar").disabled = playing;
   $("#remove-bar").disabled = playing || score.bars.length <= 1;
   $("#tempo").disabled = playing;
-  $("#play").textContent = playing ? "■ 停止" : "▶ 再生";
+  $("#play").textContent = playing ? "Ⅱ 一時停止" : "▶ 再生";
+  $("#loop").setAttribute("aria-pressed", String(looping));
+  if (!playing) updateProgress(pausedStep ?? selected.bar * STEPS + selected.step);
   const note = noteAtSelection();
   for (const button of $("#instruments").children) {
     const pressed = button.dataset.rest ? Boolean(note?.rest) : (note?.instruments.includes(button.dataset.instrument) ?? false);
@@ -214,16 +228,20 @@ function drawBar(bar, barIndex, singleColumn = false) {
     if (note.rest) continue;
     const px = noteX(note.step);
     const ys = note.instruments.map(name => positions[canonicalInstrument(name)]);
+    const cymbals = ["hihat", "open-hihat", "ride"].filter(instrument =>
+      note.instruments.some(name => canonicalInstrument(name) === instrument));
     for (const name of note.instruments) {
       const instrument = canonicalInstrument(name);
       const y = positions[instrument];
+      const cymbalX = px + (cymbals.indexOf(instrument) - (cymbals.length - 1) / 2) * 12;
       if (instrument === "crash") {
         svg += `<path d="M${px + 5} ${y - 5}l-10 5 10 5" fill="none" stroke="#34425c" stroke-width="2"/>`;
+      } else if (instrument === "ride") {
+        svg += `<path d="M${cymbalX} ${y - 5}l5 5-5 5-5-5z" fill="none" stroke="#34425c" stroke-width="2"/>`;
       } else if (instrument === "hihat") {
-        svg += `<path d="M${px - 5} ${y - 5}l10 10m0-10l-10 10" stroke="#34425c" stroke-width="2"/>`;
+        svg += `<path d="M${cymbalX - 5} ${y - 5}l10 10m0-10l-10 10" stroke="#34425c" stroke-width="2"/>`;
       } else if (instrument === "open-hihat") {
-        svg += `<path d="M${px - 5} ${y - 5}l10 10m0-10l-10 10" stroke="#34425c" stroke-width="2"/>`;
-        svg += `<circle cx="${px + (note.instruments.includes("crash") ? 12 : 0)}" cy="${y - 10}" r="5" fill="white" stroke="#34425c" stroke-width="1.5"/>`;
+        svg += `<circle cx="${cymbalX}" cy="${y}" r="5" fill="white" stroke="#34425c" stroke-width="1.5"/>`;
       } else if (instrument === "ghost-snare") {
         svg += `<ellipse cx="${px}" cy="${y}" rx="5" ry="3" fill="#718097" transform="rotate(-18 ${px} ${y})"/>`;
       } else if (instrument === "high-tom" || instrument === "mid-tom" || instrument === "floor-tom") {
@@ -233,7 +251,7 @@ function drawBar(bar, barIndex, singleColumn = false) {
       }
     }
     let top = Math.min(...ys) - 28;
-    if (note.instruments.includes("crash")) top = Math.max(8, top);
+    if (note.instruments.includes("crash") || note.instruments.includes("ride")) top = Math.max(8, top);
     const beamInfo = noteBeamInfo.get(note);
     const stemTop = beamInfo?.beamY ?? top;
     svg += `<path d="M${px + 6} ${Math.max(...ys)}V${stemTop}" stroke="#34425c" stroke-width="1.5"/>`;
@@ -340,7 +358,7 @@ $("#score").addEventListener("click", event => {
   }
   const playButton = event.target.closest(".measure-play");
   if (playButton) {
-    return togglePlayback();
+    return playing ? stopPlayback() : togglePlayback();
   }
   const slot = event.target.closest(".slot");
   if (slot) selectSlot(slot);
@@ -616,6 +634,7 @@ document.addEventListener("keydown", event => {
     q: "open-hihat",
     d: "snare",
     w: "crash",
+    v: "ride",
     e: "ghost-snare",
     z: "kick",
     r: "high-tom",
@@ -726,6 +745,16 @@ function playSound(name, time, noise) {
       length = 1.2;
       volume = 0.35;
       source.connect(highpass).connect(lowpass).connect(gain);
+    } else if (instrument === "ride") {
+      const highpass = audio.createBiquadFilter();
+      const lowpass = audio.createBiquadFilter();
+      highpass.type = "highpass";
+      highpass.frequency.value = 4200;
+      lowpass.type = "lowpass";
+      lowpass.frequency.value = 15000;
+      length = 0.65;
+      volume = 0.28;
+      source.connect(highpass).connect(lowpass).connect(gain);
     } else if (instrument === "ghost-snare") {
       const highpass = audio.createBiquadFilter();
       const bandpass = audio.createBiquadFilter();
@@ -767,7 +796,17 @@ function playSound(name, time, noise) {
   }
 }
 
-function stopPlayback() {
+function currentPlaybackStep() {
+  if (playbackStart === undefined) return playbackStartStep;
+  const elapsed = Math.max(0, (audio.currentTime - playbackStart) / playbackStepSeconds);
+  const total = score.bars.length * STEPS;
+  const step = playbackStartStep + elapsed;
+  return looping && step >= total ? step % total : Math.min(step, total);
+}
+
+function stopPlayback({ pause = false, rewind = false, completed = false } = {}) {
+  if (pause && playing) pausedStep = currentPlaybackStep();
+  else pausedStep = null;
   playToken++;
   clearInterval(timer);
   if (master) {
@@ -777,12 +816,16 @@ function stopPlayback() {
     master = null;
   }
   playing = false;
-  render();
+  playbackStart = undefined;
+  document.querySelector(".slot.playing")?.classList.remove("playing");
+  if (rewind) selected = { bar: 0, step: 0 };
+  render(pause);
+  if (completed) updateProgress(score.bars.length * STEPS);
 }
 
 async function togglePlayback() {
   if (playing) {
-    stopPlayback();
+    stopPlayback({ pause: true });
     return;
   }
   const tempoInput = $("#tempo");
@@ -794,6 +837,9 @@ async function togglePlayback() {
   }
   $("#tempo").dispatchEvent(new Event("change"));
   const token = ++playToken;
+  playbackStartStep = pausedStep ?? selected.bar * STEPS + selected.step;
+  pausedStep = null;
+  playbackStart = undefined;
   playing = true;
   render();
   try {
@@ -805,40 +851,64 @@ async function togglePlayback() {
     master.gain.value = 0.8;
     master.connect(audio.destination);
     const noise = makeNoise(audio);
-    const stepSeconds = 60 / score.tempo / 8;
-    const start = audio.currentTime + 0.08;
-    const startStep = selected.bar * STEPS + selected.step;
-    for (const [barIndex, bar] of score.bars.entries()) {
-      for (const note of bar) {
-        const noteStep = barIndex * STEPS + note.step;
-        if (noteStep < startStep) continue;
-        const time = start + (noteStep - startStep) * stepSeconds;
+    const stepSeconds = playbackStepSeconds = 60 / score.tempo / 8;
+    const start = playbackStart = audio.currentTime + 0.08;
+    const startStep = playbackStartStep;
+    const totalSteps = score.bars.length * STEPS;
+    const noteEvents = score.bars.flatMap((bar, barIndex) =>
+      bar.map(note => ({ step: barIndex * STEPS + note.step, note }))
+    ).sort((a, b) => a.step - b.step);
+    let nextEvent = noteEvents.findIndex(event => event.step >= startStep);
+    if (nextEvent === -1) nextEvent = noteEvents.length;
+    let cycleOffset = 0;
+    const scheduleAhead = () => {
+      const horizon = audio.currentTime + 0.12;
+      while (noteEvents.length) {
+        if (nextEvent >= noteEvents.length) {
+          if (!looping) break;
+          cycleOffset += totalSteps;
+          nextEvent = 0;
+        }
+        const { step, note } = noteEvents[nextEvent];
+        const time = start + (cycleOffset + step - startStep) * stepSeconds;
+        if (time > horizon) break;
         for (const name of note.instruments) playSound(name, time, noise);
+        nextEvent++;
       }
-    }
+    };
+    scheduleAhead();
     timer = setInterval(() => {
+      scheduleAhead();
       const elapsedStep = Math.floor((audio.currentTime - start) / stepSeconds);
       if (elapsedStep < 0) return;
-      const step = startStep + elapsedStep;
-      if (step >= score.bars.length * STEPS) {
-        stopPlayback();
+      const position = startStep + (audio.currentTime - start) / stepSeconds;
+      if (!looping && position >= totalSteps) {
+        stopPlayback({ completed: true });
         return;
       }
+      const step = Math.floor(looping ? position % totalSteps : position);
+      updateProgress(looping ? position % totalSteps : position);
       document.querySelector(".slot.playing")?.classList.remove("playing");
       const slot = $(`.slot[data-bar="${Math.floor(step / STEPS)}"][data-step="${step % STEPS}"]`);
       if (slot) {
         slot.classList.add("playing");
         const measure = slot.closest(".measure");
         const rect = measure.getBoundingClientRect();
-        const target = rect.height > window.innerHeight || rect.width > window.innerWidth ? slot : measure;
+        const playbackBar = document.querySelector(".playback-bar");
+        const viewportBottom = window.innerHeight - (playbackBar?.getBoundingClientRect().height ?? 0);
+        const target = rect.height > viewportBottom || rect.width > window.innerWidth ? slot : measure;
         const bounds = target.getBoundingClientRect();
-        if (bounds.top < 0 || bounds.bottom > window.innerHeight ||
+        if (bounds.top < 0 || bounds.bottom > viewportBottom ||
             bounds.left < 0 || bounds.right > window.innerWidth) {
           target.scrollIntoView({ behavior: "instant", block: "nearest", inline: "nearest" });
+          const afterScroll = target.getBoundingClientRect();
+          const obscured = afterScroll.bottom - viewportBottom;
+          const distance = Math.min(obscured, Math.max(0, afterScroll.top));
+          if (distance > 0) window.scrollBy({ top: distance, behavior: "instant" });
         }
         const nextRow = measure.closest(".score-row").nextElementSibling;
         if (nextRow) {
-          const overflow = nextRow.getBoundingClientRect().bottom - window.innerHeight;
+          const overflow = nextRow.getBoundingClientRect().bottom - viewportBottom;
           const available = target.getBoundingClientRect().top;
           const distance = Math.min(overflow, available);
           if (distance > 0) window.scrollBy({ top: distance, behavior: "instant" });
@@ -854,6 +924,14 @@ async function togglePlayback() {
   }
 }
 $("#play").addEventListener("click", togglePlayback);
+$("#stop").addEventListener("click", () => stopPlayback({ rewind: true }));
+$("#loop").addEventListener("click", () => {
+  const wasPlaying = playing;
+  if (wasPlaying) stopPlayback({ pause: true });
+  looping = !looping;
+  $("#loop").setAttribute("aria-pressed", String(looping));
+  if (wasPlaying) return togglePlayback();
+});
 
 renderLibrary();
 render();

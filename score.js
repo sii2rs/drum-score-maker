@@ -1,6 +1,6 @@
 export const STEPS = 32;
 export const INSTRUMENTS = [
-  "hihat", "open-hihat", "open_hihat", "crash",
+  "hihat", "open-hihat", "open_hihat", "crash", "ride",
   "snare", "ghost-snare", "ghost_snare", "kick",
   "high-tom", "mid-tom", "floor-tom",
 ];

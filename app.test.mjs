@@ -33,6 +33,7 @@ function setup(initialScore = { version: 2, tempo: 100, bars: [[], [], []], layo
         for (const handler of this.listeners[event.type] ?? []) handler({ target: this });
       },
       setAttribute(name, value) { this.attributes[name] = value; }, replaceChildren() {}, append() {}, focus() {},
+      getBoundingClientRect() { return { height: 0 }; },
     };
   }
   function getSlot(bar, step) {
@@ -84,7 +85,7 @@ function setup(initialScore = { version: 2, tempo: 100, bars: [[], [], []], layo
     }
     createBuffer(channels, length) { return { length, getChannelData: () => new Float32Array(length) }; }
   }
-  const window = { innerHeight: 600, innerWidth: 800 };
+  const window = { innerHeight: 600, innerWidth: 800, scrollBy() {} };
   runInNewContext(source, {
     ...scoreHelpers, document, AudioContext, window,
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
@@ -169,7 +170,7 @@ test("画面が狭い場合は演奏中の小節を優先して次の行を表�
   assert.deepEqual(scrolls, [80]);
 });
 
-test("再生ボタンは停止ボタンに切り替わり、停止時と演奏終了時に戻る", async () => {
+test("再生ボタンは一時停止に切り替わり、停止時と演奏終了時に戻る", async () => {
   const app = setup();
   const button = app.document.querySelector("#play");
   const score = app.document.querySelector("#score");
@@ -177,7 +178,7 @@ test("再生ボタンは停止ボタンに切り替わり、停止時と演奏�
   assert.match(score.innerHTML, /class="measure-play"[^>]*>▶<\/button>/);
 
   await button.fire("click");
-  assert.equal(button.textContent, "■ 停止");
+  assert.equal(button.textContent, "Ⅱ 一時停止");
   assert.match(score.innerHTML, /class="measure-play" aria-label="再生を停止"[^>]*>■<\/button>/);
   await button.fire("click");
   assert.equal(button.textContent, "▶ 再生");
@@ -196,7 +197,7 @@ test("小節内のボタンでも再生と停止を切り替えられる", async
     target: { closest: selector => selector === ".measure-play" ? {} : null },
   });
   await click();
-  assert.equal(app.document.querySelector("#play").textContent, "■ 停止");
+  assert.equal(app.document.querySelector("#play").textContent, "Ⅱ 一時停止");
   assert.match(score.innerHTML, /class="measure-play" aria-label="再生を停止"[^>]*>■<\/button>/);
   await click();
   assert.equal(app.document.querySelector("#play").textContent, "▶ 再生");
@@ -208,13 +209,124 @@ test("音声の起動待ち中に停止すると、起動後も再生しない",
   const app = setup(undefined, { resume: () => resume });
   const button = app.document.querySelector("#play");
   const pending = button.fire("click");
-  assert.equal(button.textContent, "■ 停止");
+  assert.equal(button.textContent, "Ⅱ 一時停止");
   await button.fire("click");
   assert.equal(button.textContent, "▶ 再生");
   resolveResume();
   await pending;
   assert.equal(app.context.sources.length, 0);
   assert.equal(button.textContent, "▶ 再生");
+});
+
+test("一時停止は位置を保持し、再開後の音符を正しい間隔で再生する", async () => {
+  const app = setup({ version: 2, tempo: 100, layout: [], bars: [[
+    { step: 0, duration: 2, instruments: ["crash"] },
+    { step: 8, duration: 2, instruments: ["crash"] },
+  ]] });
+  const play = app.document.querySelector("#play");
+  await play.fire("click");
+  app.context.currentTime = 0.08 + 4.5 * (60 / 100 / 8);
+  app.tick();
+  await play.fire("click");
+  assert.ok(Math.abs(app.document.querySelector("#playback-progress").value - 4.5 / 32 * 100) < 1e-8);
+  assert.equal(app.getSlot(0, 4).classList.contains("playing"), false);
+  await play.fire("click");
+  assert.equal(app.context.sources.length, 1);
+  app.context.currentTime += 0.08 + 3.5 * (60 / 100 / 8) - 0.1;
+  app.tick();
+  assert.equal(app.context.sources.length, 2);
+  assert.ok(Math.abs(app.context.sources[1].started - (0.08 + 4.5 * 0.075 + 0.08 + 3.5 * 0.075)) < 1e-8);
+});
+
+test("停止は選択位置と進捗を先頭に戻し、次の再生も先頭から始まる", async () => {
+  const app = setup();
+  const slot = app.getSlot(2, 8);
+  await app.document.querySelector("#score").fire("click", {
+    target: { closest: selector => selector === ".slot" ? slot : null },
+  });
+  await app.document.querySelector("#play").fire("click");
+  app.context.currentTime = 0.2;
+  app.tick();
+  await app.document.querySelector("#stop").fire("click");
+  assert.equal(app.document.querySelector("#playback-progress").value, 0);
+  assert.match(app.document.querySelector("#selection").textContent, /^1小節目/);
+  await app.document.querySelector("#play").fire("click");
+  app.context.currentTime += 0.08;
+  app.tick();
+  assert.equal(app.getSlot(0, 0).classList.contains("playing"), true);
+});
+
+test("一時停止中のテンポ変更は再開位置を保ち、位置の選択は再開位置を更新する", async () => {
+  const app = setup();
+  const play = app.document.querySelector("#play");
+  await play.fire("click");
+  app.context.currentTime = 0.38;
+  app.tick();
+  await play.fire("click");
+  const tempo = app.document.querySelector("#tempo");
+  tempo.value = "120";
+  tempo.dispatchEvent(new Event("change"));
+  await play.fire("click");
+  app.context.currentTime += 0.08;
+  app.tick();
+  assert.equal(app.getSlot(0, 4).classList.contains("playing"), true);
+  await play.fire("click");
+  const slot = app.getSlot(1, 8);
+  await app.document.querySelector("#score").fire("click", {
+    target: { closest: selector => selector === ".slot" ? slot : null },
+  });
+  await play.fire("click");
+  app.context.currentTime += 0.08;
+  app.tick();
+  assert.equal(slot.classList.contains("playing"), true);
+});
+
+test("ループは末尾から先頭の音を予約し、オフにすると次の末尾で終了する", async () => {
+  const app = setup({ version: 2, tempo: 100, layout: [], bars: [[
+    { step: 0, duration: 2, instruments: ["crash"] },
+  ]] });
+  const loop = app.document.querySelector("#loop");
+  await loop.fire("click");
+  assert.equal(loop.attributes["aria-pressed"], "true");
+  await app.document.querySelector("#play").fire("click");
+  app.context.currentTime = 2.37;
+  app.tick();
+  assert.equal(app.context.sources.length, 2);
+  assert.ok(Math.abs(app.context.sources[1].started - 2.48) < 1e-8);
+  app.context.currentTime = 2.5;
+  app.tick();
+  assert.ok(app.document.querySelector("#playback-progress").value < 2);
+  await loop.fire("click");
+  assert.equal(loop.attributes["aria-pressed"], "false");
+  app.context.currentTime = 5;
+  app.tick();
+  assert.equal(app.document.querySelector("#play").textContent, "▶ 再生");
+  assert.equal(app.document.querySelector("#playback-progress").value, 100);
+});
+
+test("音符のない楽譜でもループを継続し、一時停止できる", async () => {
+  const app = setup({ version: 2, tempo: 100, layout: [], bars: [[]] });
+  await app.document.querySelector("#loop").fire("click");
+  await app.document.querySelector("#play").fire("click");
+  app.context.currentTime = 2.6;
+  app.tick();
+  assert.equal(app.document.querySelector("#play").textContent, "Ⅱ 一時停止");
+  assert.ok(app.document.querySelector("#playback-progress").value < 10);
+  await app.document.querySelector("#play").fire("click");
+  assert.equal(app.document.querySelector("#play").textContent, "▶ 再生");
+});
+
+test("固定バーに隠れた演奏位置はバーの上までスクロールする", async () => {
+  const app = setup();
+  app.document.querySelector(".playback-bar").getBoundingClientRect = () => ({ height: 100 });
+  const measure = app.measures[0];
+  measure.bounds = { top: 470, bottom: 600, left: 0, right: 400, height: 130, width: 400 };
+  const scrolls = [];
+  app.window.scrollBy = ({ top }) => scrolls.push(top);
+  await app.document.querySelector("#play").fire("click");
+  app.context.currentTime = 0.08;
+  app.tick();
+  assert.deepEqual(scrolls, [100]);
 });
 
 test("音声の起動に失敗した場合は再生ボタンに戻る", async () => {
@@ -259,6 +371,25 @@ test("小節の追加・削除ボタンは譜面の下にある", async () => {
   assert.ok(score !== -1);
   assert.ok(editor.indexOf('id="add-bar"') > score);
   assert.ok(editor.indexOf('id="remove-bar"') > score);
+});
+
+test("テンポと再生操作は画面下部の固定バーにある", async () => {
+  const html = await readFile(new URL("./index.html", import.meta.url), "utf8");
+  const styles = await readFile(new URL("./style.css", import.meta.url), "utf8");
+  const bar = html.match(/<div id="playback-bar" class="playback-bar"[\s\S]*?<\/div>\s*<\/div>/)?.[0];
+  const main = html.match(/<main>[\s\S]*?<\/main>/)?.[0];
+  assert.ok(bar);
+  assert.ok(main);
+  assert.ok(html.indexOf(bar) < html.indexOf("<main>"));
+  assert.doesNotMatch(main, /id="playback-bar"/);
+  assert.match(bar, /for="tempo"/);
+  assert.match(bar, /id="play"/);
+  assert.match(styles, /\.playback-bar\s*\{[^}]*position:\s*fixed/);
+  assert.match(styles, /\.playback-bar\s*\{[^}]*z-index:\s*1000/);
+  assert.match(bar, /id="playback-progress"/);
+  assert.match(bar, /id="stop"/);
+  assert.match(bar, /id="loop"/);
+  assert.match(styles, /main\s*\{[^}]*padding: 38px 24px calc\(150px \+ env\(safe-area-inset-bottom\)\)/);
 });
 
 test("拍の区切り線は前後の32分音符から離れ、背景の境界と揃う", async t => {
@@ -596,6 +727,24 @@ test("休符を含む楽譜を再生しても休符から音は生成されな�
   assert.doesNotMatch(app.document.querySelector("#score").innerHTML, /NaN|Infinity/);
 });
 
+test("長い譜面の音は再生位置に近づいてから順次予約される", async () => {
+  const app = setup({ version: 2, tempo: 100, layout: [], bars: [
+    [{ step: 0, duration: 2, instruments: ["crash"] },
+      { step: 8, duration: 2, instruments: ["crash"] }],
+    [{ step: 0, duration: 2, instruments: ["crash"] }],
+  ] });
+  await app.document.querySelector("#play").fire("click");
+  assert.equal(app.context.sources.length, 1);
+
+  app.context.currentTime = 0.58;
+  app.tick();
+  assert.equal(app.context.sources.length, 2);
+
+  app.context.currentTime = 2.37;
+  app.tick();
+  assert.equal(app.context.sources.length, 3);
+});
+
 test("コピーは再生中は無効で、8小節を超えて空の末尾小節もコピーできる", async () => {
   const app = setup({ version: 2, tempo: 100, bars: Array.from({ length: 7 }, () => []), layout: [] });
   const score = app.document.querySelector("#score");
@@ -619,30 +768,62 @@ test("コピーは再生中は無効で、8小節を超えて空の末尾小節�
   assert.equal(setup(saved).document.querySelector("#bar-count").textContent, "（10小節）");
 });
 
-test("WとEでクラッシュとゴーストスネアを入力し、保存・再読み込みできる", async () => {
+test("ハイハット、オープンハイハット、ライドの符頭は五線の上端に接する", () => {
+  const symbols = [
+    ["hihat", /<path d="M100 34l10 10m0-10l-10 10"/],
+    ["open-hihat", /<circle cx="105" cy="39" r="5" fill="white"/],
+    ["ride", /<path d="M105 34l5 5-5 5-5-5z"/],
+  ];
+  for (const [instrument, expected] of symbols) {
+    const app = setup({ version: 2, tempo: 100, layout: [], bars: [[
+      { step: 0, duration: 8, instruments: [instrument] },
+    ]] });
+    const rendered = app.document.querySelector("#score").innerHTML;
+    assert.match(rendered, /<path d="M75 44H/);
+    assert.match(rendered, expected);
+    if (instrument === "open-hihat") {
+      assert.doesNotMatch(rendered, /l10 10m0-10l-10 10/);
+    }
+  }
+});
+
+test("同時に入力したハイハット系の符頭は重ならず同じ高さに表示される", () => {
+  const app = setup({ version: 2, tempo: 100, layout: [], bars: [[
+    { step: 0, duration: 8, instruments: ["hihat", "open-hihat", "ride"] },
+  ]] });
+  const rendered = app.document.querySelector("#score").innerHTML;
+  assert.match(rendered, /<path d="M88 34l10 10m0-10l-10 10"/);
+  assert.match(rendered, /<circle cx="105" cy="39" r="5" fill="white"/);
+  assert.match(rendered, /<path d="M117 34l5 5-5 5-5-5z"/);
+});
+
+test("V・W・Eでライド、クラッシュ、ゴーストスネアを入力し保存・再読み込みできる", async () => {
   const html = await readFile(new URL("./index.html", import.meta.url), "utf8");
   assert.match(html, /data-instrument="crash">W: クラッシュシンバル/);
+  assert.match(html, /data-instrument="ride">V: ライドシンバル/);
   assert.match(html, /data-instrument="ghost-snare">E: ゴーストスネア/);
   const app = setup();
   const press = key => app.document.fire("keydown", {
     key, target: { closest: () => null }, preventDefault() {},
   });
   await press("w");
+  await press("v");
   await press("E");
   await press("q");
   const saved = JSON.parse(app.storage.get("drum-score-v1"));
-  assert.deepEqual(saved.bars[0][0].instruments, ["crash", "ghost-snare", "open-hihat"]);
+  assert.deepEqual(saved.bars[0][0].instruments, ["crash", "ride", "ghost-snare", "open-hihat"]);
   assert.equal(scoreHelpers.validateScore(saved), true);
 
   const reloaded = setup(saved);
   const rendered = reloaded.document.querySelector("#score").innerHTML;
   assert.match(rendered, /<path d="M110 19l-10 5 10 5" fill="none"/);
-  assert.match(rendered, /M100 29l10 10m0-10l-10 10/);
-  assert.match(rendered, /<circle cx="117" cy="24" r="5"/);
+  assert.match(rendered, /<path d="M111 34l5 5-5 5-5-5z" fill="none"/);
+  assert.doesNotMatch(rendered, /l10 10m0-10l-10 10/);
+  assert.match(rendered, /<circle cx="99" cy="39" r="5"/);
   assert.doesNotMatch(rendered, /NaN/);
   await press("w");
   assert.deepEqual(JSON.parse(app.storage.get("drum-score-v1")).bars[0][0].instruments,
-    ["ghost-snare", "open-hihat"]);
+    ["ride", "ghost-snare", "open-hihat"]);
 });
 
 test("クラッシュシンバルを再生すると長いノイズ音が生成される", async () => {
@@ -653,4 +834,13 @@ test("クラッシュシンバルを再生すると長いノイズ音が生成�
   assert.equal(app.context.sources.length, 1);
   assert.equal(app.context.sources[0].buffer.length, 12);
   assert.ok(Math.abs(app.context.sources[0].stopped - app.context.sources[0].started - 1.2) < 1e-9);
+});
+
+test("ライドシンバルを再生すると余韻のある高音ノイズが生成される", async () => {
+  const app = setup({ version: 2, tempo: 100, bars: [[
+    { step: 0, duration: 2, instruments: ["ride"] },
+  ]], layout: [] });
+  await app.document.querySelector("#play").fire("click");
+  assert.equal(app.context.sources.length, 1);
+  assert.ok(Math.abs(app.context.sources[0].stopped - app.context.sources[0].started - 0.65) < 1e-9);
 });
