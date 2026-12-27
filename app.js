@@ -160,7 +160,7 @@ function renderScoreRows() {
     const count = Math.min(size, score.bars.length - start);
     const measures = score.bars
       .slice(start, start + count)
-      .map((bar, offset) => drawBar(bar, start + offset, count === 1))
+      .map((bar, offset) => drawBar(bar, start + offset, count === 1, offset === count - 1))
       .join("");
     html += `<div class="score-row" data-row="${row}">
       <button type="button" class="row-layout" data-row="${row}" aria-label="${row + 1}行目の表示を切り替え">
@@ -174,17 +174,19 @@ function renderScoreRows() {
   return html;
 }
 
-function drawBar(bar, barIndex, singleColumn = false) {
+function drawBar(bar, barIndex, singleColumn = false, lastInRow = true) {
   const viewWidth = singleColumn ? 1000 : 685;
-  const staffEnd = singleColumn ? 965 : 685;
-  const x = step => 105 + step * (singleColumn ? 27 : 18);
+  const staffEnd = viewWidth;
+  const firstNote = barIndex === 0 ? 48 : 24;
+  const spacing = (staffEnd - firstNote - 20) / (STEPS - 1);
+  const x = step => firstNote + step * spacing;
   const noteX = step => x(step) + (step > 0 && step % 8 === 0 ? 4 : 0);
   const beatBoundary = beat => (noteX(beat * 8 - 1) + noteX(beat * 8)) / 2;
   const playLabel = playing ? "再生を停止" : `${barIndex + 1}小節目の選択位置から再生`;
   const playButton = selected.bar === barIndex
     ? `<button type="button" class="measure-play" aria-label="${playLabel}" title="${playLabel}">${playing ? "■" : "▶"}</button>`
     : "";
-  let svg = `<div class="measure" data-bar="${barIndex}"><button type="button" class="drag-handle" data-bar="${barIndex}" draggable="${!playing}" aria-label="${barIndex + 1}小節目を移動" title="ドラッグして小節を移動" ${playing ? "disabled" : ""}>⋮⋮</button>${playButton}<button type="button" class="measure-copy" data-bar="${barIndex}" aria-label="${barIndex + 1}小節目を最後にコピー" title="小節を最後にコピー" ${playing ? "disabled" : ""}>コピー</button><svg viewBox="0 0 ${viewWidth} 130" preserveAspectRatio="none" role="group" aria-label="${barIndex + 1}小節目">`;
+  let svg = `<div class="measure" data-bar="${barIndex}"><div class="measure-controls"><span class="measure-number">${barIndex + 1}</span><button type="button" class="drag-handle" data-bar="${barIndex}" draggable="${!playing}" aria-label="${barIndex + 1}小節目を移動" title="ドラッグして小節を移動" ${playing ? "disabled" : ""}>⋮⋮</button>${playButton}<button type="button" class="measure-copy" data-bar="${barIndex}" aria-label="${barIndex + 1}小節目を最後にコピー" title="小節を最後にコピー" ${playing ? "disabled" : ""}>コピー</button></div><svg viewBox="0 0 ${viewWidth} 110" preserveAspectRatio="xMinYMin meet" role="group" aria-label="${barIndex + 1}小節目">`;
   for (let beat = 0; beat < 4; beat++) {
     if (beat % 2 === 1) {
       const start = beatBoundary(beat);
@@ -195,16 +197,17 @@ function drawBar(bar, barIndex, singleColumn = false) {
   for (let step = 0; step < STEPS; step++) {
     const active = selected.bar === barIndex && selected.step === step ? " selected" : "";
     const hidden = step % stepSize !== 0;
-    svg += `<g class="slot${active}" data-bar="${barIndex}" data-step="${step}" role="button" tabindex="${playing || hidden ? -1 : 0}" aria-hidden="${hidden}" aria-label="${barIndex + 1}小節目、${Math.floor(step / 8) + 1}拍目の${32 / stepSize}分位置${Math.floor((step % 8) / stepSize) + 1}"><rect x="${x(step) - 8}" y="10" width="16" height="100" rx="3" fill="transparent"/></g>`;
+    svg += `<g class="slot${active}" data-bar="${barIndex}" data-step="${step}" role="button" tabindex="${playing || hidden ? -1 : 0}" aria-hidden="${hidden}" aria-label="${barIndex + 1}小節目、${Math.floor(step / 8) + 1}拍目の${32 / stepSize}分位置${Math.floor((step % 8) / stepSize) + 1}"><rect x="${x(step) - spacing / 2}" y="0" width="${spacing}" height="110" rx="3" fill="transparent"/></g>`;
   }
   svg += `<g pointer-events="none" fill="none" stroke="#718097" stroke-width="1">`;
-  for (let y = 44; y <= 84; y += 10) svg += `<path d="M75 ${y}H${staffEnd}"/>`;
+  for (let y = 44; y <= 84; y += 10) svg += `<path d="M0 ${y}H${staffEnd}"/>`;
   for (let beat = 1; beat < 4; beat++) {
     const boundary = beatBoundary(beat);
     svg += `<path d="M${boundary} 44V84" stroke="#aeb6c5" stroke-width="1.5"/>`;
   }
-  svg += `<path d="M75 44V84 M${staffEnd} 44V84" stroke-width="2"/></g>`;
-  svg += `<g pointer-events="none" fill="#34425c" font-family="sans-serif"><text x="12" y="18" font-size="11">${barIndex + 1}</text><text x="37" y="72" font-size="28" font-weight="bold">Ⅱ</text><text x="58" y="61" font-size="14" font-weight="bold">4</text><text x="58" y="78" font-size="14" font-weight="bold">4</text>`;
+  svg += `<path d="M0 44V84${lastInRow ? ` M${staffEnd - 1} 44V84` : ""}" stroke-width="2"/></g>`;
+  svg += `<g pointer-events="none" fill="#34425c" font-family="sans-serif">`;
+  if (barIndex === 0) svg += `<text x="12" y="61" font-size="14" font-weight="bold">4</text><text x="12" y="78" font-size="14" font-weight="bold">4</text>`;
   for (const rest of restsFor(bar)) {
     const px = x(rest.step);
     if (rest.duration === 8) {

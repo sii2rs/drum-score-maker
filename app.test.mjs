@@ -420,9 +420,39 @@ test("拍の区切り線は前後の32分音符から離れ、背景の境界と
       assert.equal(shades[0].start, lines[0]);
       assert.equal(shades[0].start + shades[0].width, lines[1]);
       assert.equal(shades[1].start, lines[2]);
-      assert.equal(shades[1].start + shades[1].width, count === 1 ? 965 : 685);
+      assert.equal(shades[1].start + shades[1].width, count === 1 ? 1000 : 685);
     });
   }
+});
+
+test("各行の五線を隙間なくつなぎ、拍子記号は楽譜の先頭にだけ描く", () => {
+  const app = setup({ version: 2, tempo: 100, layout: [2, 1], bars: [[], [], [], []] });
+  const html = app.document.querySelector("#score").innerHTML;
+  const bars = html.split('<div class="measure" data-bar="').slice(1)
+    .map(part => part.split("</svg>")[0]);
+  assert.equal(bars.length, 4);
+  assert.doesNotMatch(html, /Ⅱ|preserveAspectRatio="none"/);
+  assert.equal((html.match(/<text x="12" y="61"/g) ?? []).length, 1);
+  assert.equal((html.match(/<text x="12" y="78"/g) ?? []).length, 1);
+  for (const [index, bar] of bars.entries()) {
+    const width = index < 2 ? 685 : 1000;
+    for (let y = 44; y <= 84; y += 10) {
+      assert.match(bar, new RegExp(`<path d="M0 ${y}H${width}"/>`));
+    }
+    assert.match(bar, /<path d="M0 44V84/);
+    assert.equal(bar.includes(` M${width - 1} 44V84`), index !== 0);
+    assert.match(bar, new RegExp(`viewBox="0 0 ${width} 110" preserveAspectRatio="xMinYMin meet"`));
+  }
+});
+
+test("譜面のSVGだけが等比縮小され、操作部はSVGの外にある", async () => {
+  const styles = await readFile(new URL("./style.css", import.meta.url), "utf8");
+  const html = setup({ version: 2, tempo: 100, layout: [], bars: [[], []] })
+    .document.querySelector("#score").innerHTML;
+  assert.match(styles, /\.measure svg\s*\{[^}]*width:\s*100%;[^}]*height:\s*auto/);
+  assert.match(styles, /\.row-measures\.two-columns\s*\{[^}]*repeat\(2,/);
+  assert.match(html, /class="measure-controls"[\s\S]*class="measure-copy"[\s\S]*<\/div><svg/);
+  assert.equal((html.match(/class="measure-controls"/g) ?? []).length, 2);
 });
 
 test("スペースキーで小節を追加し、入力欄・ボタン・再生中は誤作動しない", async () => {
@@ -770,16 +800,16 @@ test("コピーは再生中は無効で、8小節を超えて空の末尾小節�
 
 test("ハイハット、オープンハイハット、ライドの符頭は五線の上端に接する", () => {
   const symbols = [
-    ["hihat", /<path d="M100 34l10 10m0-10l-10 10"/],
-    ["open-hihat", /<circle cx="105" cy="39" r="5" fill="white"/],
-    ["ride", /<path d="M105 34l5 5-5 5-5-5z"/],
+    ["hihat", /<path d="M43 34l10 10m0-10l-10 10"/],
+    ["open-hihat", /<circle cx="48" cy="39" r="5" fill="white"/],
+    ["ride", /<path d="M48 34l5 5-5 5-5-5z"/],
   ];
   for (const [instrument, expected] of symbols) {
     const app = setup({ version: 2, tempo: 100, layout: [], bars: [[
       { step: 0, duration: 8, instruments: [instrument] },
     ]] });
     const rendered = app.document.querySelector("#score").innerHTML;
-    assert.match(rendered, /<path d="M75 44H/);
+    assert.match(rendered, /<path d="M0 44H/);
     assert.match(rendered, expected);
     if (instrument === "open-hihat") {
       assert.doesNotMatch(rendered, /l10 10m0-10l-10 10/);
@@ -792,9 +822,9 @@ test("同時に入力したハイハット系の符頭は重ならず同じ高�
     { step: 0, duration: 8, instruments: ["hihat", "open-hihat", "ride"] },
   ]] });
   const rendered = app.document.querySelector("#score").innerHTML;
-  assert.match(rendered, /<path d="M88 34l10 10m0-10l-10 10"/);
-  assert.match(rendered, /<circle cx="105" cy="39" r="5" fill="white"/);
-  assert.match(rendered, /<path d="M117 34l5 5-5 5-5-5z"/);
+  assert.match(rendered, /<path d="M31 34l10 10m0-10l-10 10"/);
+  assert.match(rendered, /<circle cx="48" cy="39" r="5" fill="white"/);
+  assert.match(rendered, /<path d="M60 34l5 5-5 5-5-5z"/);
 });
 
 test("V・W・Eでライド、クラッシュ、ゴーストスネアを入力し保存・再読み込みできる", async () => {
@@ -816,10 +846,10 @@ test("V・W・Eでライド、クラッシュ、ゴーストスネアを入力�
 
   const reloaded = setup(saved);
   const rendered = reloaded.document.querySelector("#score").innerHTML;
-  assert.match(rendered, /<path d="M110 19l-10 5 10 5" fill="none"/);
-  assert.match(rendered, /<path d="M111 34l5 5-5 5-5-5z" fill="none"/);
+  assert.match(rendered, /<path d="M53 19l-10 5 10 5" fill="none"/);
+  assert.match(rendered, /<path d="M54 34l5 5-5 5-5-5z" fill="none"/);
   assert.doesNotMatch(rendered, /l10 10m0-10l-10 10/);
-  assert.match(rendered, /<circle cx="99" cy="39" r="5"/);
+  assert.match(rendered, /<circle cx="42" cy="39" r="5"/);
   assert.doesNotMatch(rendered, /NaN/);
   await press("w");
   assert.deepEqual(JSON.parse(app.storage.get("drum-score-v1")).bars[0][0].instruments,
