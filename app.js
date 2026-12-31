@@ -186,7 +186,7 @@ function drawBar(bar, barIndex, singleColumn = false, lastInRow = true) {
   const playButton = selected.bar === barIndex
     ? `<button type="button" class="measure-play" aria-label="${playLabel}" title="${playLabel}">${playing ? "■" : "▶"}</button>`
     : "";
-  let svg = `<div class="measure" data-bar="${barIndex}"><div class="measure-controls"><span class="measure-number">${barIndex + 1}</span><button type="button" class="drag-handle" data-bar="${barIndex}" draggable="${!playing}" aria-label="${barIndex + 1}小節目を移動" title="ドラッグして小節を移動" ${playing ? "disabled" : ""}>⋮⋮</button>${playButton}<button type="button" class="measure-copy" data-bar="${barIndex}" aria-label="${barIndex + 1}小節目を最後にコピー" title="小節を最後にコピー" ${playing ? "disabled" : ""}>コピー</button></div><svg viewBox="0 0 ${viewWidth} 110" preserveAspectRatio="xMinYMin meet" role="group" aria-label="${barIndex + 1}小節目">`;
+  let svg = `<div class="measure" data-bar="${barIndex}"><div class="measure-controls"><span class="measure-number">${barIndex + 1}</span><button type="button" class="drag-handle" data-bar="${barIndex}" draggable="${!playing}" aria-label="${barIndex + 1}小節目を移動" title="ドラッグして小節を移動" ${playing ? "disabled" : ""}>⋮⋮</button>${playButton}<button type="button" class="measure-copy" data-bar="${barIndex}" aria-label="${barIndex + 1}小節目を直後にコピー" title="小節を直後にコピー" ${playing ? "disabled" : ""}>コピー</button></div><svg viewBox="0 0 ${viewWidth} 110" preserveAspectRatio="xMinYMin meet" role="group" aria-label="${barIndex + 1}小節目">`;
   for (let beat = 0; beat < 4; beat++) {
     if (beat % 2 === 1) {
       const start = beatBoundary(beat);
@@ -350,7 +350,8 @@ $("#score").addEventListener("click", event => {
     const barIndex = Number(copyButton.dataset.bar);
     const wasFocused = document.activeElement === copyButton;
     const copy = score.bars[barIndex].map(note => ({ ...note, instruments: [...note.instruments] }));
-    score.bars.push(copy);
+    score.bars.splice(barIndex + 1, 0, copy);
+    if (selected.bar > barIndex) selected = { ...selected, bar: selected.bar + 1 };
     message("");
     save();
     render();
@@ -474,10 +475,10 @@ function addBar() {
 }
 $("#add-bar").addEventListener("click", addBar);
 $("#remove-bar").addEventListener("click", () => {
-  if (score.bars.length <= 1) return;
-  if (score.bars.at(-1).length && !confirm("最後の小節の音符や休符も削除しますか？")) return;
-  score.bars.pop();
-  if (selected.bar >= score.bars.length) selected = { bar: score.bars.length - 1, step: 0 };
+  if (playing || score.bars.length <= 1) return;
+  if (score.bars[selected.bar].length && !confirm(`${selected.bar + 1}小節目の音符や休符も削除しますか？`)) return;
+  score.bars.splice(selected.bar, 1);
+  selected = { bar: Math.min(selected.bar, score.bars.length - 1), step: 0 };
   message("");
   save();
   render();

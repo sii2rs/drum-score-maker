@@ -89,6 +89,7 @@ function setup(initialScore = { version: 2, tempo: 100, bars: [[], [], []], layo
   runInNewContext(source, {
     ...scoreHelpers, document, AudioContext, window,
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
+    confirm: options.confirm ?? (() => true),
     setInterval: callback => { interval = callback; return 1; }, clearInterval: () => { interval = null; },
     Event, console: options.console ?? console,
   });
@@ -629,7 +630,7 @@ test("ドラッグを中止すると挿入位置の表示が消える", async ()
   assert.equal(classes.size, 0);
 });
 
-test("小節のコピーを最後に追加し、元の選択と音符の独立性を保つ", async () => {
+test("小節のコピーを直後に追加し、元の選択と音符の独立性を保つ", async () => {
   const original = [
     { step: 0, duration: 4, instruments: ["kick", "hihat"] },
     { step: 4, duration: 4, instruments: ["snare"] },
@@ -648,9 +649,9 @@ test("小節のコピーを最後に追加し、元の選択と音符の独立�
     target: { closest: selector => selector === ".measure-copy" ? { dataset: { bar: "0" } } : null },
   });
   let saved = JSON.parse(app.storage.get("drum-score-v1"));
-  assert.deepEqual(saved.bars, [original, [], [{ step: 4, duration: 4, instruments: ["crash"] }], original]);
+  assert.deepEqual(saved.bars, [original, original, [], [{ step: 4, duration: 4, instruments: ["crash"] }]]);
   assert.deepEqual(saved.layout, [1, 2]);
-  assert.match(app.document.querySelector("#selection").textContent, /^3小節目/);
+  assert.match(app.document.querySelector("#selection").textContent, /^4小節目・1拍目の16分位置3$/);
   assert.equal(scoreHelpers.validateScore(saved), true);
 
   const firstSlot = app.getSlot(0, 0);
@@ -660,8 +661,61 @@ test("小節のコピーを最後に追加し、元の選択と音符の独立�
   });
   saved = JSON.parse(app.storage.get("drum-score-v1"));
   assert.deepEqual(saved.bars[0][0].instruments, ["kick"]);
-  assert.deepEqual(saved.bars[3], original);
+  assert.deepEqual(saved.bars[1], original);
   assert.equal(setup(saved).document.querySelector("#bar-count").textContent, "（4小節）");
+});
+
+test("選択中または後の小節をコピーしても選択位置は変わらない", async () => {
+  for (const bar of [0, 2]) {
+    const app = setup();
+    const score = app.document.querySelector("#score");
+    const selectedSlot = app.getSlot(0, 4);
+    await score.fire("click", { target: { closest: selector => selector === ".slot" ? selectedSlot : null } });
+    await score.fire("click", {
+      target: { closest: selector => selector === ".measure-copy" ? { dataset: { bar: String(bar) } } : null },
+    });
+    assert.equal(app.document.querySelector("#selection").textContent, "1小節目・1拍目の16分位置3");
+  }
+});
+
+test("選択した小節を削除し、削除の確認と残り1小節の制限を守る", async () => {
+  const bars = ["kick", "snare", "crash"].map(name => [{ step: 0, duration: 8, instruments: [name] }]);
+  let confirmed = false;
+  const prompts = [];
+  const app = setup({ version: 2, tempo: 100, layout: [], bars }, {
+    confirm: text => { prompts.push(text); return confirmed; },
+  });
+  const score = app.document.querySelector("#score");
+  const select = bar => score.fire("click", {
+    target: { closest: selector => selector === ".slot" ? app.getSlot(bar, 4) : null },
+  });
+  const remove = () => app.document.querySelector("#remove-bar").fire("click");
+  await select(1);
+  await remove();
+  assert.match(prompts[0], /2小節目/);
+  assert.equal(app.storage.has("drum-score-v1"), true);
+  assert.deepEqual(JSON.parse(app.storage.get("drum-score-v1")).bars, bars);
+  confirmed = true;
+  await remove();
+  assert.deepEqual(JSON.parse(app.storage.get("drum-score-v1")).bars, [bars[0], bars[2]]);
+  assert.equal(app.document.querySelector("#selection").textContent, "2小節目・1拍目の16分位置1");
+  await remove();
+  assert.deepEqual(JSON.parse(app.storage.get("drum-score-v1")).bars, [bars[0]]);
+  assert.equal(app.document.querySelector("#selection").textContent, "1小節目・1拍目の16分位置1");
+  assert.equal(app.document.querySelector("#remove-bar").disabled, true);
+  await remove();
+  assert.equal(prompts.length, 3);
+});
+
+test("空の選択小節は確認なしで削除し、再生中は削除しない", async () => {
+  const app = setup(undefined, { confirm: () => { throw new Error("確認は不要"); } });
+  const remove = app.document.querySelector("#remove-bar");
+  await app.document.querySelector("#play").fire("click");
+  await remove.fire("click");
+  assert.equal(app.document.querySelector("#bar-count").textContent, "（3小節）");
+  await app.document.querySelector("#play").fire("click");
+  await remove.fire("click");
+  assert.equal(JSON.parse(app.storage.get("drum-score-v1")).bars.length, 2);
 });
 
 test("位置に応じて音価を再計算し、Cで音符と休符を切り替えて保存できる", async () => {
@@ -724,7 +778,7 @@ test("休符ボタンで休符を入力し、コピーとファイル読み込�
     target: { closest: selector => selector === ".measure-copy" ? { dataset: { bar: "0" } } : null },
   });
   saved = JSON.parse(app.storage.get("drum-score-v1"));
-  assert.deepEqual(saved.bars.at(-1), saved.bars[0]);
+  assert.deepEqual(saved.bars[1], saved.bars[0]);
   saved.bars.push(...Array.from({ length: 10 }, () => []));
   await app.document.querySelector("#score-file").fire("change", {
     target: { files: [{ name: "score.json", text: async () => JSON.stringify(saved) }], value: "score.json" },
